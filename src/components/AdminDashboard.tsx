@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Shield, 
@@ -113,57 +114,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
   return (
     <div className="space-y-6">
       {/* Admin Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-primary text-white p-6 rounded-3xl shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-primary text-white p-5 sm:p-6 rounded-3xl shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 text-indigo-300 text-xs font-semibold uppercase tracking-wider mb-1">
-              <Shield className="w-4 h-4" />
-              <span>ዋና አስተዳዳሪ ፖርታል (System Administration)</span>
+              <Shield className="w-4 h-4 shrink-0" />
+              <span className="leading-snug">ዋና አስተዳዳሪ ፖርታል (System Administration)</span>
             </div>
-            <h2 className="text-2xl font-bold">{currentUser.name}</h2>
-            <p className="text-xs text-indigo-200 mt-0.5">
+            <h2 className="text-xl sm:text-2xl font-bold break-words">{currentUser.name}</h2>
+            <p className="text-xs text-indigo-200 mt-0.5 leading-relaxed">
               ሁሉንም ታካሚዎች፣ ባለሙያዎች እና የቀጠሮ መረጃዎችን መቆጣጠሪያ
             </p>
           </div>
 
           <button
             onClick={() => { setShowAddClinicianModal(true); setFormError(null); setFormSuccess(null); }}
-            className="self-start md:self-auto bg-primary hover:bg-primary/90 text-white px-5 py-2.5 rounded-2xl font-bold shadow-md flex items-center gap-2 transition-all cursor-pointer text-sm"
+            className="w-full sm:w-auto self-start md:self-auto bg-primary hover:bg-primary/90 text-white px-4 sm:px-5 py-2.5 rounded-2xl font-bold shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer text-sm shrink-0"
           >
-            <UserPlus className="w-4 h-4" />
+            <UserPlus className="w-4 h-4 shrink-0" />
             <span>አዲስ ባለሙያ መዝግብ (Add Clinician)</span>
           </button>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex bg-white p-1.5 rounded-2xl border border-gray-100 shadow-xs">
+      <div className="grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-gray-100 shadow-sm">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
-            activeTab === 'overview' ? 'bg-primary text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+            activeTab === 'overview' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
-          <Activity className="w-4 h-4" />
-          አጠቃላይ እይታ (Overview)
+          <Activity className="w-4 h-4 shrink-0" />
+          <span>አጠቃላይ እይታ</span>
         </button>
         <button
           onClick={() => setActiveTab('patients')}
-          className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
-            activeTab === 'patients' ? 'bg-primary text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+            activeTab === 'patients' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
-          <Users className="w-4 h-4" />
-          ሁሉም ታካሚዎች ({patients.length})
+          <Users className="w-4 h-4 shrink-0" />
+          <span>ታካሚዎች ({patients.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('clinicians')}
-          className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
-            activeTab === 'clinicians' ? 'bg-primary text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+            activeTab === 'clinicians' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
-          <Stethoscope className="w-4 h-4" />
-          የጤና ባለሙያዎች ({clinicians.length})
+          <Stethoscope className="w-4 h-4 shrink-0" />
+          <span>ባለሙያዎች ({clinicians.length})</span>
         </button>
       </div>
 
@@ -171,37 +172,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2">
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2 gap-1">
                 <span>ጠቅላላ ታካሚዎች</span>
-                <Users className="w-4 h-4 text-primary" />
+                <Users className="w-4 h-4 text-primary shrink-0" />
               </div>
               <div className="text-3xl font-extrabold text-gray-900">{stats?.totalPatients ?? patients.length}</div>
               <div className="text-[11px] text-gray-400 mt-1">በሲስተሙ የተመዘገቡ እናቶች</div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2">
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2 gap-1">
                 <span>የጤና ባለሙያዎች</span>
-                <Stethoscope className="w-4 h-4 text-emerald-600" />
+                <Stethoscope className="w-4 h-4 text-emerald-600 shrink-0" />
               </div>
               <div className="text-3xl font-extrabold text-gray-900">{stats?.totalClinicians ?? clinicians.length}</div>
               <div className="text-[11px] text-gray-400 mt-1">አዋላጆችና ዶክተሮች</div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2">
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2 gap-1">
                 <span>ያመለጡ ቀጠሮዎች</span>
-                <AlertTriangle className="w-4 h-4 text-red-500" />
+                <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
               </div>
               <div className="text-3xl font-extrabold text-red-600">{stats?.missedAppointments ?? 0}</div>
               <div className="text-[11px] text-red-400 mt-1">ልዩ ክትትል የሚሹ</div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2">
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+              <div className="flex items-center justify-between text-gray-500 text-xs font-medium mb-2 gap-1">
                 <span>ቀጣይ ቀጠሮዎች</span>
-                <Calendar className="w-4 h-4 text-indigo-600" />
+                <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
               </div>
               <div className="text-3xl font-extrabold text-gray-900">{stats?.scheduledAppointments ?? 0}</div>
               <div className="text-[11px] text-gray-400 mt-1">የታቀዱ የANC ቀጠሮዎች</div>
@@ -210,37 +211,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
 
           {/* Quick Summary Section */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs space-y-3">
+            <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-3">
               <h4 className="font-bold text-gray-800 text-sm flex items-center gap-2">
-                <Users className="w-4 h-4 text-primary" />
+                <Users className="w-4 h-4 text-primary shrink-0" />
                 በቅርብ የተመዘገቡ ታካሚዎች
               </h4>
               <div className="divide-y divide-gray-100 text-xs">
                 {patients.slice(0, 4).map((p) => (
-                  <div key={p.id} className="py-2.5 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-gray-900">{p.name}</span>
-                      <span className="text-gray-500 ml-2">{p.phone}</span>
+                  <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-gray-900 truncate block sm:inline">{p.name}</span>
+                      <span className="text-gray-500 sm:ml-2 block sm:inline">{p.phone}</span>
                     </div>
-                    <span className="text-primary font-bold">{p.ga_weeks || 0} ሳምንት</span>
+                    <span className="text-primary font-bold shrink-0">{p.ga_weeks || 0} ሳምንት</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs space-y-3">
+            <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-3">
               <h4 className="font-bold text-gray-800 text-sm flex items-center gap-2">
-                <Stethoscope className="w-4 h-4 text-emerald-600" />
+                <Stethoscope className="w-4 h-4 text-emerald-600 shrink-0" />
                 ባለሙያዎች እና የታካሚ ብዛት
               </h4>
               <div className="divide-y divide-gray-100 text-xs">
                 {clinicians.slice(0, 4).map((c) => (
-                  <div key={c.id} className="py-2.5 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-gray-900">{c.name}</span>
-                      <span className="text-gray-500 block text-[11px]">{c.facility_name}</span>
+                  <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-gray-900 truncate block">{c.name}</span>
+                      <span className="text-gray-500 block text-[11px] truncate">{c.facility_name}</span>
                     </div>
-                    <span className="bg-emerald-50 text-emerald-800 font-bold px-2.5 py-1 rounded-lg">
+                    <span className="bg-emerald-50 text-emerald-800 font-bold px-2.5 py-1 rounded-lg shrink-0">
                       {c.patient_count || 0} ታካሚዎች
                     </span>
                   </div>
@@ -254,34 +255,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
       {/* Patients Tab Content */}
       {activeTab === 'patients' && (
         <div className="space-y-4">
-          <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-xs">
+          <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-sm">
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-gray-400" />
+              <Search className="w-4 h-4 absolute left-3.5 top-3 text-gray-400" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="ሁሉንም ታካሚዎች በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..."
-                className="w-full pl-10 pr-4 py-2 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30"
+                className="w-full pl-10 pr-4 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
               />
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             <div className="p-4 border-b border-gray-100 font-bold text-sm text-gray-800">
               የታካሚዎች ዝርዝር ማውጫ ({filteredPatients.length})
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs min-w-[600px]">
                 <thead className="bg-gray-50 text-gray-600 font-semibold uppercase tracking-wider text-[10px]">
                   <tr>
-                    <th className="p-3.5">የታካሚ ስም</th>
-                    <th className="p-3.5">ስልክ ቁጥር</th>
-                    <th className="p-3.5">እድሜ</th>
-                    <th className="p-3.5">የእርግዝና ሳምንት</th>
-                    <th className="p-3.5">የተመደበለት ባለሙያ</th>
-                    <th className="p-3.5">ልዩ ሁኔታ</th>
+                    <th className="p-3.5 whitespace-nowrap">የታካሚ ስም</th>
+                    <th className="p-3.5 whitespace-nowrap">ስልክ ቁጥር</th>
+                    <th className="p-3.5 whitespace-nowrap">እድሜ</th>
+                    <th className="p-3.5 whitespace-nowrap">የእርግዝና ሳምንት</th>
+                    <th className="p-3.5 whitespace-nowrap">የተመደበለት ባለሙያ</th>
+                    <th className="p-3.5 whitespace-nowrap">ልዩ ሁኔታ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -322,15 +323,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
       {/* Clinicians Tab Content */}
       {activeTab === 'clinicians' && (
         <div className="space-y-4">
-          <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-xs">
+          <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-sm">
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-gray-400" />
+              <Search className="w-4 h-4 absolute left-3.5 top-3 text-gray-400" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="ባለሙያዎችን በስም ወይም በሆስፒታል ፈልግ..."
-                className="w-full pl-10 pr-4 py-2 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30"
+                className="w-full pl-10 pr-4 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
               />
             </div>
           </div>
@@ -341,18 +342,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
               const clinicianPatients: any[] = clinician.patients || [];
 
               return (
-                <div key={clinician.id} className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
+                <div key={clinician.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
                   <div 
                     onClick={() => setExpandedClinicianId(isExpanded ? null : clinician.id)}
-                    className="p-4 flex items-center justify-between cursor-pointer hover:bg-gray-50 transition-colors"
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-gray-50 transition-colors"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold shrink-0">
                         <Stethoscope className="w-5 h-5 text-emerald-600" />
                       </div>
-                      <div>
-                        <h4 className="font-bold text-gray-900 text-sm">{clinician.name}</h4>
-                        <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-gray-900 text-sm break-words">{clinician.name}</h4>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 mt-0.5">
                           <span>{clinician.specialty}</span> &bull; 
                           <span>{clinician.facility_name}</span> &bull; 
                           <span className="font-mono">{clinician.phone}</span>
@@ -360,7 +361,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-13 sm:pl-0">
                       <span className="bg-emerald-50 text-emerald-800 text-xs font-bold px-3 py-1 rounded-full border border-emerald-100">
                         {clinicianPatients.length} ታካሚዎች
                       </span>
@@ -406,103 +407,112 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
         </div>
       )}
 
-      {/* Add Clinician Modal */}
-      <AnimatePresence>
-        {showAddClinicianModal && (
-          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 p-6 space-y-4"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <h3 className="font-bold text-base text-gray-900 flex items-center gap-2">
-                  <Stethoscope className="w-5 h-5 text-emerald-600" />
-                  አዲስ የጤና ባለሙያ መዝግብ
-                </h3>
-                <button onClick={() => setShowAddClinicianModal(false)}>
-                  <X className="w-5 h-5 text-gray-400" />
-                </button>
-              </div>
-
-              {formError && (
-                <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{formError}</div>
-              )}
-              {formSuccess && (
-                <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{formSuccess}</div>
-              )}
-
-              <form onSubmit={handleCreateClinician} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">ሙሉ ስም (Full Name) *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="ለምሳሌ፡ ዶ/ር ቴዎድሮስ ካሳ"
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200"
-                  />
+      {/* Add Clinician Modal (Portaled to body so page headers/nav never overlap it) */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {showAddClinicianModal && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-white rounded-3xl shadow-2xl max-w-md w-full max-h-[90dvh] overflow-hidden border border-gray-100 flex flex-col"
+              >
+                <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-gray-100 shrink-0 bg-white">
+                  <h3 className="font-bold text-base text-gray-900 flex items-center gap-2">
+                    <Stethoscope className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <span>አዲስ የጤና ባለሙያ መዝግብ</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddClinicianModal(false)}
+                    className="p-1.5 rounded-full hover:bg-gray-100 transition-colors"
+                  >
+                    <X className="w-5 h-5 text-gray-500" />
+                  </button>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">ስልክ ቁጥር (Phone Number) *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="09..."
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200"
-                  />
-                </div>
+                <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+                  {formError && (
+                    <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{formError}</div>
+                  )}
+                  {formSuccess && (
+                    <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{formSuccess}</div>
+                  )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">የይለፍ ቃል (Password) *</label>
-                  <input
-                    type="password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200"
-                  />
-                </div>
+                  <form onSubmit={handleCreateClinician} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">ሙሉ ስም (Full Name) *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="ለምሳሌ፡ ዶ/ር ቴዎድሮስ ካሳ"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">የሙያ ዘርፍ (Specialty)</label>
-                  <input
-                    type="text"
-                    value={newSpecialty}
-                    onChange={(e) => setNewSpecialty(e.target.value)}
-                    placeholder="Midwife Specialist / Obstetrician"
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">ስልክ ቁጥር (Phone Number) *</label>
+                      <input
+                        type="tel"
+                        required
+                        value={newPhone}
+                        onChange={(e) => setNewPhone(e.target.value)}
+                        placeholder="09..."
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">የጤና ተቋም (Health Facility)</label>
-                  <input
-                    type="text"
-                    value={newFacility}
-                    onChange={(e) => setNewFacility(e.target.value)}
-                    placeholder="የሆስፒታል ወይም የጤና ጣቢያ ስም"
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">የይለፍ ቃል (Password) *</label>
+                      <input
+                        type="password"
+                        required
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl shadow-md transition-all text-sm cursor-pointer mt-2"
-                >
-                  ባለሙያውን ፍጠር (Create Clinician Account)
-                </button>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">የሙያ ዘርፍ (Specialty)</label>
+                      <input
+                        type="text"
+                        value={newSpecialty}
+                        onChange={(e) => setNewSpecialty(e.target.value)}
+                        placeholder="Midwife Specialist / Obstetrician"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">የጤና ተቋም (Health Facility)</label>
+                      <input
+                        type="text"
+                        value={newFacility}
+                        onChange={(e) => setNewFacility(e.target.value)}
+                        placeholder="የሆስፒታል ወይም የጤና ጣቢያ ስም"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl shadow-md transition-all text-sm cursor-pointer mt-2"
+                    >
+                      ባለሙያውን ፍጠር (Create Clinician Account)
+                    </button>
+                  </form>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Lock, Phone, User as UserIcon, Shield, Stethoscope, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
@@ -23,7 +24,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,24 +57,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
     }
   };
 
-  return (
+  return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 max-h-[92vh] flex flex-col"
+          className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 max-h-[90dvh] flex flex-col"
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-primary to-rose-600 text-white p-6 relative">
+          <div className="bg-gradient-to-r from-primary to-rose-600 text-white p-5 sm:p-6 relative shrink-0">
             <button
+              type="button"
               onClick={onClose}
-              className="absolute top-5 right-5 p-2 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+              className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pr-10">
               <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shadow-inner">
                 {role === 'admin' ? (
                   <Shield className="w-6 h-6 text-white" />
@@ -95,14 +97,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
           </div>
 
           {/* Form Content */}
-          <div className="p-6 overflow-y-auto space-y-4 flex-1">
+          <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
             {/* Mode Switcher */}
             <div className="flex bg-gray-100 p-1 rounded-2xl">
               <button
                 type="button"
                 onClick={() => { setMode('login'); setError(null); }}
                 className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
-                  mode === 'login' ? 'bg-white text-primary shadow-xs' : 'text-gray-500 hover:text-gray-800'
+                  mode === 'login' ? 'bg-white text-primary shadow-sm' : 'text-gray-500 hover:text-gray-800'
                 }`}
               >
                 መግቢያ (Log In)
@@ -111,7 +113,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                 type="button"
                 onClick={() => { setMode('register'); setError(null); }}
                 className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
-                  mode === 'register' ? 'bg-white text-primary shadow-xs' : 'text-gray-500 hover:text-gray-800'
+                  mode === 'register' ? 'bg-white text-primary shadow-sm' : 'text-gray-500 hover:text-gray-800'
                 }`}
               >
                 አዲስ ምዝገባ (Register)
@@ -168,7 +170,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="ለምሳሌ፡ አስቴር በቀለ"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                     />
                   </div>
 
@@ -181,7 +183,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                           value={age}
                           onChange={(e) => setAge(e.target.value)}
                           placeholder="26"
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                         />
                       </div>
                       <div>
@@ -191,7 +193,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                           value={idNumber}
                           onChange={(e) => setIdNumber(e.target.value)}
                           placeholder="አማራጭ (Optional)"
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                         />
                       </div>
                     </div>
@@ -204,7 +206,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                           value={specialty}
                           onChange={(e) => setSpecialty(e.target.value)}
                           placeholder="ለምሳሌ፡ አዋላጅ ነርስ / ሀኪም"
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                         />
                       </div>
                       <div>
@@ -214,7 +216,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                           value={facilityName}
                           onChange={(e) => setFacilityName(e.target.value)}
                           placeholder="ለምሳሌ፡ ጥቁር አንበሳ ሆስፒታል"
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                         />
                       </div>
                     </>
@@ -235,7 +237,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="09..."
-                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                   />
                 </div>
               </div>
@@ -253,7 +255,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                   />
                 </div>
               </div>
@@ -276,6 +278,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
           </div>
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

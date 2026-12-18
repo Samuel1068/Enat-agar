@@ -104,8 +104,8 @@ async function checkAndNotify(force: boolean = false): Promise<void> {
 
       await self.registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
         body: 'ነገ የእርግዝና ክትትል ቀጠሮ አለሽ፡፡',
-        icon: '/icon.svg',
-        badge: '/icon.svg',
+        icon: './icon.svg',
+        badge: './icon.svg',
         tag: notifKey,
         requireInteraction: true,
         // Strong vibration pattern for audible/physical alert
@@ -145,7 +145,7 @@ self.addEventListener('message', (event: ExtendableMessageEvent) => {
       try {
         await dbSet('appointments', appointments);
         await dbSet('notificationConfig', notificationConfig);
-        await checkAndNotify(true);
+        await checkAndNotify(false);
       } catch (err) {
         console.error('[SW] Store error:', err);
       }
@@ -194,7 +194,7 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
         if (clientList.length > 0) {
           return clientList[0].focus();
         }
-        return (self as any).clients.openWindow('/');
+        return (self as any).clients.openWindow('./');
       })
   );
 });

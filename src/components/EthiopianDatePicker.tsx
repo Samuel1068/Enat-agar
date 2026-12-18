@@ -41,7 +41,7 @@ export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePic
   return (
     <div className="space-y-1">
       {label && <label className="text-xs font-bold text-text-muted uppercase tracking-wider">{label}</label>}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-[68px_1fr_82px] sm:grid-cols-3 gap-2">
         <select 
           value={day}
           onChange={(e) => {
@@ -49,7 +49,7 @@ export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePic
             setDay(val);
             handleDateChange(year, month, val);
           }}
-          className="p-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm appearance-none"
+          className="w-full min-w-0 px-2.5 py-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm text-center"
         >
           {days.map(d => <option key={d} value={d}>{d}</option>)}
         </select>
@@ -60,7 +60,7 @@ export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePic
             setMonth(val);
             handleDateChange(year, val, day);
           }}
-          className="p-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm appearance-none"
+          className="w-full min-w-0 px-2.5 py-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm"
         >
           {MONTH_NAMES_AM.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
         </select>
@@ -71,7 +71,7 @@ export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePic
             setYear(val);
             handleDateChange(val, month, day);
           }}
-          className="p-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm appearance-none"
+          className="w-full min-w-0 px-2.5 py-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm text-center"
         >
           {years.map(y => <option key={y} value={y}>{y}</option>)}
         </select>

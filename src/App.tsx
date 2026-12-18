@@ -62,11 +62,17 @@ interface ScheduledNotification {
   isNext: boolean;
 }
 
-const DEFAULT_NOTIFICATION_CONFIG: NotificationConfig = {
-  hour: 3,
-  minute: 35,
-  period: 'AM',
-  enabled: true
+const getCurrentPhoneNotificationConfig = (): NotificationConfig => {
+  const now = new Date();
+  const hours24 = now.getHours();
+  const period: 'AM' | 'PM' = hours24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hours24 % 12 || 12;
+  return {
+    hour: hour12,
+    minute: now.getMinutes(),
+    period,
+    enabled: true
+  };
 };
 
 const to24Hour = (hour: number, period: 'AM' | 'PM'): number => {
@@ -183,12 +189,42 @@ const getANCSchedule = (p: PatientData | null): Appointment[] => {
   });
 };
 
-const sendToSW = async (type: string, data: any) => {
+const sendToSW = async (type: string, data: any = {}) => {
   if ('serviceWorker' in navigator) {
-    const registration = await navigator.serviceWorker.ready;
-    if (registration.active) {
-      registration.active.postMessage({ type, ...data });
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      if (registration.active) {
+        registration.active.postMessage({ type, ...data });
+      }
+    } catch (err) {
+      console.warn('[SW] postMessage failed:', err);
     }
+  }
+};
+
+const registerBackgroundSync = async () => {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const regAny = registration as any;
+    if (regAny.periodicSync) {
+      try {
+        await regAny.periodicSync.register('anc-appointment-check', {
+          minInterval: 12 * 60 * 60 * 1000
+        });
+      } catch {
+        // Periodic background sync requires installed PWA / permission on supported browsers
+      }
+    }
+    if (regAny.sync) {
+      try {
+        await regAny.sync.register('anc-check');
+      } catch {
+        // Background sync unsupported
+      }
+    }
+  } catch {
+    // Service worker not ready
   }
 };
 
@@ -203,10 +239,60 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [notifConfig, setNotifConfig] = useState<NotificationConfig>(() => {
     const saved = localStorage.getItem('anc_notification_config');
-    return saved ? JSON.parse(saved) : DEFAULT_NOTIFICATION_CONFIG;
+    return saved ? JSON.parse(saved) : getCurrentPhoneNotificationConfig();
   });
   const [swStatus, setSwStatus] = useState<'checking' | 'active' | 'inactive' | 'error'>('checking');
-  const [permissionStatus, setPermissionStatus] = useState<NotificationPermission>('default');
+  const [permissionStatus, setPermissionStatus] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
+  );
+
+  const requestNotificationPermission = useCallback(async (): Promise<NotificationPermission> => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'denied';
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setPermissionStatus(result);
+      if (result === 'granted') {
+        await registerBackgroundSync();
+      }
+      return result;
+    } catch {
+      const fallback = Notification.permission;
+      setPermissionStatus(fallback);
+      return fallback;
+    }
+  }, []);
+
+  const sendTestNotification = useCallback(async () => {
+    const perm = Notification.permission === 'granted'
+      ? 'granted'
+      : await requestNotificationPermission();
+    if (perm !== 'granted') return;
+
+    if ('serviceWorker' in navigator) {
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        if (registration && typeof registration.showNotification === 'function') {
+          await registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
+            body: 'ማስታወሻ በትክክል እየሰራ ነው! ቀጠሮ ከመድረሱ 1 ቀን በፊት ማሳሰቢያ ይደርስዎታል።',
+            icon: './icon.svg',
+            badge: './icon.svg',
+            tag: 'enat-agar-test-notif',
+            // @ts-ignore
+            vibrate: [200, 100, 200]
+          });
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    new Notification('የቀጠሮ ማስታወሻ – Enat Agar', {
+      body: 'ማስታወሻ በትክክል እየሰራ ነው!',
+      icon: './icon.svg'
+    });
+  }, [requestNotificationPermission]);
   
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
@@ -257,16 +343,20 @@ export default function App() {
     };
     window.addEventListener('beforeinstallprompt', handler);
 
-    if ("Notification" in window) {
-      if (Notification.permission === 'default') {
-        Notification.requestPermission().then(setPermissionStatus);
-      } else {
-        setPermissionStatus(Notification.permission);
+    if ('Notification' in window) {
+      setPermissionStatus(Notification.permission);
+      if (Notification.permission === 'granted') {
+        registerBackgroundSync();
       }
     }
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready.then(() => setSwStatus('active')).catch(() => setSwStatus('error'));
+      navigator.serviceWorker.ready.then(() => {
+        setSwStatus('active');
+        if ('Notification' in window && Notification.permission === 'granted') {
+          registerBackgroundSync();
+        }
+      }).catch(() => setSwStatus('error'));
     } else {
       setSwStatus('inactive');
     }
@@ -303,8 +393,10 @@ export default function App() {
 
   useEffect(() => {
     syncDataWithSW();
-    localStorage.setItem('anc_notification_config', JSON.stringify(notifConfig));
-  }, [notifConfig, syncDataWithSW]);
+    if (patient) {
+      localStorage.setItem('anc_notification_config', JSON.stringify(notifConfig));
+    }
+  }, [patient, notifConfig, syncDataWithSW]);
 
   useEffect(() => {
     if (patient) {
@@ -344,8 +436,8 @@ export default function App() {
       // postMessage → SW message event → showNotification is silenced on Android
         await registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
           body: 'ነገ የእርግዝና ክትትል ቀጠሮ አለሽ፡፡',
-          icon: '/icon.svg',
-          badge: '/icon.svg',
+          icon: './icon.svg',
+          badge: './icon.svg',
           tag,
           requireInteraction: true,
           silent: false,
@@ -442,6 +534,8 @@ export default function App() {
             notifConfig={notifConfig}
             onNotifConfigChange={setNotifConfig}
             permissionStatus={permissionStatus}
+            onRequestPermission={requestNotificationPermission}
+            onSendTestNotification={sendTestNotification}
           />
         );
       case 'quiz':
@@ -475,6 +569,8 @@ export default function App() {
             notifConfig={notifConfig}
             onNotifConfigChange={setNotifConfig}
             permissionStatus={permissionStatus}
+            onRequestPermission={requestNotificationPermission}
+            onSendTestNotification={sendTestNotification}
           />
         );
     }
@@ -489,13 +585,13 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4"
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <motion.div 
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-5 shadow-2xl"
+              className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto"
             >
               <div className="flex flex-col items-center text-center space-y-3">
                 <div className="w-16 h-16 bg-primary/10 rounded-2xl flex items-center justify-center">
@@ -541,35 +637,35 @@ export default function App() {
       />
 
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-primary text-white px-4 py-3.5 shadow-md">
-        <div className={cn("mx-auto flex items-center justify-between", ['clinician-portal', 'admin-portal'].includes(activeTab) ? "max-w-4xl" : "max-w-md")}>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
-              <Baby className="text-white w-6 h-6" />
+      <header className="sticky top-0 z-50 bg-primary text-white px-3 sm:px-4 py-3 sm:py-3.5 shadow-md">
+        <div className={cn("mx-auto flex items-center justify-between gap-2", ['clinician-portal', 'admin-portal'].includes(activeTab) ? "max-w-4xl" : "max-w-md")}>
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white/20 rounded-xl flex items-center justify-center shrink-0">
+              <Baby className="text-white w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <div>
-              <h1 className="font-bold text-base leading-tight">
+            <div className="min-w-0">
+              <h1 className="font-bold text-sm sm:text-base leading-tight truncate">
                 {currentUser?.role === 'clinician' ? 'ባለሙያ ፖርታል' : currentUser?.role === 'admin' ? 'አስተዳዳሪ ፖርታል' : (patient ? patient.name : 'የእርግዝና መከታተያ (ANC Tracker)')}
               </h1>
               {patient && !['clinician', 'admin'].includes(currentUser?.role || '') && (
-                <div className="text-[10px] opacity-80 font-medium uppercase tracking-wider">
+                <div className="text-[10px] opacity-80 font-medium uppercase tracking-wider truncate">
                   {calculateGA(patient).weeks} ሳምንታት
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {currentUser ? (
-              <div className="flex items-center gap-1.5 bg-white/15 py-1 px-2.5 rounded-xl border border-white/20">
-                <span className="text-xs font-bold truncate max-w-[100px]">{currentUser.name.split(' ')[0]}</span>
-                <span className="text-[10px] bg-white text-primary px-1.5 py-0.5 rounded font-extrabold uppercase">
+              <div className="flex items-center gap-1 sm:gap-1.5 bg-white/15 py-1 px-2 sm:px-2.5 rounded-xl border border-white/20">
+                <span className="text-xs font-bold truncate max-w-[64px] sm:max-w-[100px]">{currentUser.name.split(' ')[0]}</span>
+                <span className="text-[9px] sm:text-[10px] bg-white text-primary px-1.5 py-0.5 rounded font-extrabold uppercase whitespace-nowrap">
                   {currentUser.role === 'clinician' ? 'ባለሙያ' : currentUser.role === 'admin' ? 'አስተዳዳሪ' : 'ታካሚ'}
                 </span>
                 <button
                   onClick={handleLogout}
                   title="ውጣ (Logout)"
-                  className="p-1 hover:bg-white/20 rounded-lg transition-colors ml-1 cursor-pointer"
+                  className="p-1 hover:bg-white/20 rounded-lg transition-colors ml-0.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5 text-white" />
                 </button>
@@ -577,18 +673,18 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setShowAuthModal(true)}
-                className="bg-white text-primary hover:bg-white/95 text-xs font-bold px-3 py-1.5 rounded-xl shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                className="bg-white text-primary hover:bg-white/95 text-[11px] sm:text-xs font-bold px-2.5 sm:px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span>ግባ / ተመዝገብ</span>
               </button>
             )}
 
             <button 
               onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="p-2 hover:bg-white/10 rounded-full transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 hover:bg-white/10 rounded-full transition-colors cursor-pointer shrink-0"
             >
-              {isMenuOpen ? <X /> : <Menu />}
+              {isMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
@@ -685,7 +781,7 @@ export default function App() {
       </main>
 
       {/* Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-border px-6 py-3 flex justify-around items-center z-30 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] safe-bottom">
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-border px-2 sm:px-6 py-2.5 flex justify-around items-center gap-1 z-30 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] safe-bottom">
         {tabs
           .filter((tab) => {
             if (currentUser?.role === 'clinician') {
@@ -701,12 +797,12 @@ export default function App() {
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={cn(
-              "flex flex-col items-center gap-1 transition-all",
-              activeTab === tab.id ? "text-primary scale-110" : "text-text-muted"
+              "flex flex-col items-center gap-1 transition-all flex-1 min-w-0 px-1",
+              activeTab === tab.id ? "text-primary scale-105" : "text-text-muted"
             )}
           >
-            <tab.icon className="w-5 h-5" />
-            <span className="text-[10px] font-bold">{tab.label}</span>
+            <tab.icon className="w-5 h-5 shrink-0" />
+            <span className="text-[10px] font-bold truncate max-w-full">{tab.label}</span>
           </button>
         ))}
       </nav>
@@ -762,7 +858,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
           <div className="space-y-2">
             {clinicianReminders.map(rem => (
               <div key={rem.id} className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs space-y-1">
-                <div className="flex items-center justify-between font-bold text-emerald-950">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 font-bold text-emerald-950">
                   <span>{rem.title}</span>
                   {rem.clinician_name && (
                     <span className="text-[10px] text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md font-medium">
@@ -816,7 +912,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                   isExpanded && "border-primary ring-1 ring-primary/20"
                 )}
               >
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
                   <div className={cn(
                     "w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm shrink-0",
                     notif?.isNext ? "bg-primary text-white" :
@@ -824,8 +920,8 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                   )}>
                     {apt.week}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
                       <p className="font-bold text-sm text-text-dark leading-tight truncate">{apt.description}</p>
                       {notif?.isNext && (
                         <span className="px-1.5 py-0.5 bg-primary text-white text-[8px] font-black rounded-full uppercase shrink-0">
@@ -833,7 +929,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                         </span>
                       )}
                     </div>
-                    <div className="flex gap-2 items-center mt-0.5">
+                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 items-center mt-0.5">
                       <p className="text-[10px] text-primary font-bold">{formatEC(apt.date)} (EC)</p>
                       <span className="text-[8px] text-text-muted">•</span>
                       <p className="text-[10px] text-text-muted font-medium">{format(apt.date, 'MMM dd, yyyy')} (GC)</p>
@@ -907,7 +1003,9 @@ function RegistrationView({
   onComplete,
   notifConfig,
   onNotifConfigChange,
-  permissionStatus
+  permissionStatus,
+  onRequestPermission,
+  onSendTestNotification
 }: { 
   patient: PatientData | null;
   setPatient: (p: PatientData) => void;
@@ -917,6 +1015,8 @@ function RegistrationView({
   notifConfig: NotificationConfig;
   onNotifConfigChange: (c: NotificationConfig) => void;
   permissionStatus: NotificationPermission;
+  onRequestPermission: () => Promise<NotificationPermission>;
+  onSendTestNotification: () => Promise<void>;
 }) {
   const [formData, setFormData] = useState<PatientData>(() => {
     const defaults = {
@@ -939,14 +1039,25 @@ function RegistrationView({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showConfirmDelete, setShowConfirmDelete] = useState(false);
 
-  // Local notification time state
-  const [tempHour, setTempHour] = useState(notifConfig.hour);
-  const [tempMinute, setTempMinute] = useState(notifConfig.minute);
-  const [tempPeriod, setTempPeriod] = useState<'AM' | 'PM'>(notifConfig.period);
+  // Local notification time state — defaults to exact current phone time when registering
+  const [initialPhoneTime] = useState<NotificationConfig>(() =>
+    patient ? notifConfig : getCurrentPhoneNotificationConfig()
+  );
+  const [tempHour, setTempHour] = useState(initialPhoneTime.hour);
+  const [tempMinute, setTempMinute] = useState(initialPhoneTime.minute);
+  const [tempPeriod, setTempPeriod] = useState<'AM' | 'PM'>(initialPhoneTime.period);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+
+    // Ask for notification permission during the registration submit gesture
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      await onRequestPermission();
+    } else if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      registerBackgroundSync();
+    }
+
     onNotifConfigChange({ hour: tempHour, minute: tempMinute, period: tempPeriod, enabled: true });
 
     const updatedData: PatientData = {
@@ -998,11 +1109,10 @@ function RegistrationView({
   };
 
   const requestPermission = async () => {
-    if ('Notification' in window) {
-      await Notification.requestPermission();
-      window.location.reload();
-    }
+    await onRequestPermission();
   };
+
+  const notificationsSupported = typeof window !== 'undefined' && 'Notification' in window;
 
   return (
     <div className="space-y-6">
@@ -1036,7 +1146,7 @@ function RegistrationView({
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
                 className="w-full p-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm"
-                placeholder="0911000000"
+                placeholder="09..."
               />
             </div>
             <div className="space-y-1">
@@ -1061,7 +1171,7 @@ function RegistrationView({
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 className="w-full p-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm"
-                placeholder="የይለፍ ቃል ያስገቡ (ለምሳሌ፡ patient123)"
+                placeholder="የይለፍ ቃል ያስገቡ"
               />
             </div>
           )}
@@ -1192,28 +1302,52 @@ function RegistrationView({
             <p className="text-[11px] text-text-muted mt-0.5">ቀጠሮ ከ1 ቀን ቀደም ሲል ማስታወሻ ይላካል</p>
           </div>
 
-          {/* Permission warning */}
-          {permissionStatus === 'denied' && (
-            <div className="mx-4 mt-4 p-3 bg-danger/5 border border-danger/20 rounded-xl flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
-              <p className="text-[11px] text-danger font-bold">ማስታወሻ ተከልክሏል። በስልክዎ ቅንብሮች ያብሩ።</p>
+          {/* Permission status & controls */}
+          {!notificationsSupported ? (
+            <div className="mx-4 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2">
+              <Smartphone className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-900 font-medium leading-relaxed">
+                በዚህ ብራውዘር ላይ ማስታወሻ እንዲሰራ መጀመሪያ መተግበሪያውን ወደ ስልክዎ መነሻ ስክሪን (Add to Home Screen) ይጫኑ።
+              </p>
             </div>
-          )}
-          {permissionStatus === 'default' && (
-            <div className="mx-4 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2">
-              <p className="text-[11px] text-amber-800 font-bold">ማስታወሻ ለማግኘት ፍቃድ ያስፈልጋል</p>
+          ) : permissionStatus === 'denied' ? (
+            <div className="mx-4 mt-4 p-3 bg-danger/5 border border-danger/20 rounded-xl flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
+              <p className="text-[11px] text-danger font-bold leading-relaxed">
+                ማስታወሻ ተከልክሏል። የቀጠሮ ማስታወሻ እንዲደርስዎ በስልክዎ/ብራውዘር ቅንብሮች (Site Settings → Notifications) ያብሩ።
+              </p>
+            </div>
+          ) : permissionStatus === 'granted' ? (
+            <div className="mx-4 mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="text-[11px] font-bold">ማስታወሻ ተፈቅዷል ✓</span>
+              </div>
+              <button
+                type="button"
+                onClick={onSendTestNotification}
+                className="text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-2.5 py-1 rounded-lg transition-colors shrink-0 cursor-pointer"
+              >
+                ሙከራ ላክ (Test)
+              </button>
+            </div>
+          ) : (
+            <div className="mx-4 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-amber-800 font-bold flex-1 min-w-[180px]">
+                የቀጠሮ ማስታወሻ ለማግኘት ፍቃድ ያስፈልጋል (መዝግብ ሲጫኑ ይጠየቃል)
+              </p>
               <button
                 type="button"
                 onClick={requestPermission}
-                className="text-[11px] text-primary font-black underline shrink-0"
+                className="text-[11px] bg-primary hover:bg-primary/90 text-white font-bold px-3 py-1.5 rounded-lg transition-colors shrink-0 cursor-pointer"
               >
-                ፍቃድ ስጥ
+                ፍቃድ ስጥ (Allow)
               </button>
             </div>
           )}
 
-          <div className="p-5 space-y-4">
-            <div className="flex items-center gap-3 justify-center">
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="flex items-center gap-2 sm:gap-3 justify-center flex-wrap">
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-text-muted uppercase text-center block">ሰዓት</label>
                 <select
@@ -1294,7 +1428,7 @@ function RegistrationView({
           {showConfirmDelete && (
             <div className="p-4 bg-danger/5 rounded-2xl border border-danger/10 space-y-3 mt-4">
               <p className="text-danger text-xs font-bold text-center">ሁሉንም መረጃ ማጥፋት ይፈልጋሉ?</p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button 
                   type="button"
                   onClick={handleReset}
@@ -1628,10 +1762,10 @@ function QuizView({ patient, setPatient, calculateGA }: { patient: PatientData |
                 </div>
                 
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-bold text-sm text-text-dark truncate">{section.title}</h3>
                     {isInProgress && (
-                      <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 text-[8px] font-black rounded uppercase">በሂደት ላይ</span>
+                      <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 text-[8px] font-black rounded uppercase shrink-0">በሂደት ላይ</span>
                     )}
                   </div>
                   <p className="text-[10px] text-text-muted font-bold uppercase tracking-wider mt-0.5">
@@ -1647,7 +1781,7 @@ function QuizView({ patient, setPatient, calculateGA }: { patient: PatientData |
                   </p>
                 </div>
 
-                {isUnlocked && <ChevronRight className="w-5 h-5 text-border group-hover:text-primary transition-colors" />}
+                {isUnlocked && <ChevronRight className="w-5 h-5 text-border group-hover:text-primary transition-colors shrink-0" />}
               </button>
             );
           })}
@@ -1725,13 +1859,13 @@ function QuizView({ patient, setPatient, calculateGA }: { patient: PatientData |
                 disabled={isAnswered}
                 onClick={() => handleAnswer(idx)}
                 className={cn(
-                  "w-full p-4 rounded-xl border text-left text-sm font-semibold transition-all flex items-center justify-between",
+                  "w-full p-4 rounded-xl border text-left text-sm font-semibold transition-all flex items-center justify-between gap-3",
                   btnClass
                 )}
               >
                 <span>{option}</span>
-                {isAnswered && isCorrect && <CheckCircle2 className="w-5 h-5 text-success" />}
-                {isAnswered && isSelected && !isCorrect && <X className="w-5 h-5 text-danger" />}
+                {isAnswered && isCorrect && <CheckCircle2 className="w-5 h-5 text-success shrink-0" />}
+                {isAnswered && isSelected && !isCorrect && <X className="w-5 h-5 text-danger shrink-0" />}
               </button>
             );
           })}
@@ -1962,7 +2096,7 @@ function SymptomsView() {
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-bold text-text-dark">የእርግዝና ምልክቶች</h2>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {symptoms.map((s, i) => (
           <div key={i} className="p-3 bg-white rounded-xl border border-border text-text-dark text-xs font-medium shadow-sm">
             {s}

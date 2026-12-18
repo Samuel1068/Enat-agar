@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, 
@@ -228,24 +229,24 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-primary text-white p-6 rounded-3xl shadow-lg relative overflow-hidden">
+      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-primary text-white p-5 sm:p-6 rounded-3xl shadow-lg relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 text-emerald-200 text-xs font-semibold uppercase tracking-wider mb-1">
-              <ShieldAlert className="w-4 h-4" />
-              <span>የጤና ባለሙያ ፖርታል (Clinician Portal)</span>
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span className="leading-snug">የጤና ባለሙያ ፖርታል (Clinician Portal)</span>
             </div>
-            <h2 className="text-2xl font-bold">{currentUser.name}</h2>
-            <p className="text-sm text-emerald-100 mt-0.5">
+            <h2 className="text-xl sm:text-2xl font-bold break-words">{currentUser.name}</h2>
+            <p className="text-xs sm:text-sm text-emerald-100 mt-0.5 break-words">
               {currentUser.specialty || 'Maternal Health Specialist'} &bull; {currentUser.facility_name || 'Health Facility'}
             </p>
           </div>
 
           <button
             onClick={() => { setShowAddModal(true); setAddError(null); setAddSuccess(null); }}
-            className="self-start md:self-auto bg-white text-emerald-800 hover:bg-emerald-50 px-5 py-3 rounded-2xl font-bold shadow-md flex items-center gap-2 transition-all cursor-pointer text-sm"
+            className="w-full sm:w-auto self-start md:self-auto bg-white text-emerald-800 hover:bg-emerald-50 px-5 py-3 rounded-2xl font-bold shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer text-sm shrink-0"
           >
-            <UserPlus className="w-4 h-4" />
+            <UserPlus className="w-4 h-4 shrink-0" />
             <span>ታካሚ ጨምር (Add Patient)</span>
           </button>
         </div>
@@ -253,17 +254,17 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
 
       {/* Stats Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
           <div className="text-xs text-gray-500 font-medium">የተመዘገቡ ታካሚዎች</div>
           <div className="text-2xl font-extrabold text-emerald-700 mt-1">{patients.length}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs">
+        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
           <div className="text-xs text-gray-500 font-medium">ንቁ ክትትሎች</div>
           <div className="text-2xl font-extrabold text-primary mt-1">
             {patients.filter(p => (p.ga_weeks || 0) < 42).length}
           </div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs col-span-2 sm:col-span-1">
+        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm col-span-2 sm:col-span-1">
           <div className="text-xs text-gray-500 font-medium">ከፍተኛ ጥንቃቄ የሚሹ</div>
           <div className="text-2xl font-extrabold text-amber-600 mt-1">
             {patients.filter(p => !!p.risk_notes).length}
@@ -272,7 +273,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
       </div>
 
       {/* Search and Filters */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs space-y-3">
+      <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm space-y-3">
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-gray-400" />
           <input
@@ -280,7 +281,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="በስም፣ በስልክ ቁጥር ወይም በመለያ ቁጥር ፈልግ..."
-            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
           />
         </div>
       </div>
@@ -329,23 +330,25 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                 <div
                   key={patient.id}
                   onClick={() => handleOpenPatient(patient.id)}
-                  className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all cursor-pointer flex flex-col justify-between space-y-3 group"
+                  className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all cursor-pointer flex flex-col justify-between space-y-3 group"
                 >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-gray-900 group-hover:text-emerald-700 transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-gray-900 group-hover:text-emerald-700 transition-colors break-words">
                           {patient.name}
                         </span>
                         {patient.age && (
-                          <span className="text-[11px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">
+                          <span className="text-[11px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium shrink-0">
                             {patient.age} ዓመት
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-gray-500 mt-1">
-                        <Phone className="w-3.5 h-3.5 text-gray-400" />
-                        <span>{patient.phone}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 mt-1">
+                        <span className="inline-flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                          <span>{patient.phone}</span>
+                        </span>
                         {patient.id_number && (
                           <span className="text-[10px] bg-gray-50 text-gray-500 px-1.5 py-0.5 rounded-md border border-gray-100">
                             ID: {patient.id_number}
@@ -354,7 +357,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                       </div>
                     </div>
 
-                    <div className="bg-emerald-50 text-emerald-800 text-xs font-bold px-2.5 py-1.5 rounded-xl border border-emerald-100 text-right">
+                    <div className="bg-emerald-50 text-emerald-800 text-xs font-bold px-2.5 py-1.5 rounded-xl border border-emerald-100 text-right shrink-0 whitespace-nowrap">
                       {gaDisplay}
                     </div>
                   </div>
@@ -379,51 +382,55 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
         )}
       </div>
 
-      {/* Modal 1: Add Patient (By Phone + Password OR Register New) */}
-      <AnimatePresence>
-        {showAddModal && (
-          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 max-h-[90vh] flex flex-col"
-            >
-              <div className="bg-emerald-800 text-white p-5 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-emerald-300" />
-                  <h3 className="font-bold text-base">ታካሚ ወደ ክትትል ዝርዝር ጨምር</h3>
-                </div>
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  className="p-1 rounded-full hover:bg-white/20 transition-colors"
+      {/* Modals portaled to document.body so page headers/nav never cover them */}
+      {typeof document !== 'undefined' && createPortal(
+        <>
+          {/* Modal 1: Add Patient (By Phone + Password OR Register New) */}
+          <AnimatePresence>
+            {showAddModal && (
+              <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.95 }}
+                  className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 max-h-[90dvh] flex flex-col"
                 >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+                  <div className="bg-emerald-800 text-white px-5 py-4 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <UserPlus className="w-5 h-5 text-emerald-300 shrink-0" />
+                      <h3 className="font-bold text-sm sm:text-base truncate">ታካሚ ወደ ክትትል ዝርዝር ጨምር</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddModal(false)}
+                      className="p-1.5 rounded-full hover:bg-white/20 transition-colors shrink-0"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
 
-              <div className="p-6 overflow-y-auto space-y-4">
-                {/* Mode Selector */}
-                <div className="flex bg-gray-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => { setAddMode('credentials'); setAddError(null); setAddSuccess(null); }}
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                      addMode === 'credentials' ? 'bg-white text-emerald-800 shadow-xs' : 'text-gray-500'
-                    }`}
-                  >
-                    በስልክ እና የይለፍ ቃል (Existing)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setAddMode('new'); setAddError(null); setAddSuccess(null); }}
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                      addMode === 'new' ? 'bg-white text-emerald-800 shadow-xs' : 'text-gray-500'
-                    }`}
-                  >
-                    አዲስ መመዝገቢያ (Register New)
-                  </button>
-                </div>
+                  <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+                    {/* Mode Selector */}
+                    <div className="grid grid-cols-2 gap-1 bg-gray-100 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => { setAddMode('credentials'); setAddError(null); setAddSuccess(null); }}
+                        className={`py-2 px-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all leading-tight ${
+                          addMode === 'credentials' ? 'bg-white text-emerald-800 shadow-sm' : 'text-gray-500'
+                        }`}
+                      >
+                        በስልክ እና የይለፍ ቃል
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setAddMode('new'); setAddError(null); setAddSuccess(null); }}
+                        className={`py-2 px-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all leading-tight ${
+                          addMode === 'new' ? 'bg-white text-emerald-800 shadow-sm' : 'text-gray-500'
+                        }`}
+                      >
+                        አዲስ መመዝገቢያ
+                      </button>
+                    </div>
 
                 {addError && (
                   <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs flex items-center gap-2 border border-red-200">
@@ -455,7 +462,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                         value={credPhone}
                         onChange={(e) => setCredPhone(e.target.value)}
                         placeholder="09..."
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
                       />
                     </div>
 
@@ -469,7 +476,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                         value={credPassword}
                         onChange={(e) => setCredPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
                       />
                     </div>
 
@@ -482,7 +489,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                         value={credNotes}
                         onChange={(e) => setCredNotes(e.target.value)}
                         placeholder="የታካሚው ሁኔታ ወይም የክሊኒክ ማስታወሻ..."
-                        className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                        className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
                       />
                     </div>
 
@@ -610,33 +617,34 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
       {/* Modal 2: Patient Detailed Profile & Clinical Follow-up */}
       <AnimatePresence>
         {selectedPatientId && (
-          <div className="fixed inset-0 z-100 flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-sm">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-hidden flex flex-col border border-gray-100"
+              className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[92dvh] overflow-hidden flex flex-col border border-gray-100"
             >
               {/* Header */}
-              <div className="bg-gradient-to-r from-emerald-800 to-teal-800 text-white p-5 flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-bold">
+              <div className="bg-gradient-to-r from-emerald-800 to-teal-800 text-white px-5 py-4 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <h3 className="text-base sm:text-lg font-bold truncate">
                     {patientDetails?.patient?.name || 'የታካሚ ክትትል ዝርዝር'}
                   </h3>
-                  <p className="text-xs text-emerald-200">
+                  <p className="text-xs text-emerald-200 truncate">
                     ስልክ፡ {patientDetails?.patient?.phone} {patientDetails?.patient?.id_number && `• ID: ${patientDetails?.patient?.id_number}`}
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => { setSelectedPatientId(null); setPatientDetails(null); }}
-                  className="p-1.5 rounded-full hover:bg-white/20 transition-colors"
+                  className="p-1.5 rounded-full hover:bg-white/20 transition-colors shrink-0"
                 >
                   <X className="w-5 h-5 text-white" />
                 </button>
               </div>
 
               {/* Body */}
-              <div className="p-6 overflow-y-auto space-y-6 flex-1">
+              <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1">
                 {loadingDetails ? (
                   <div className="p-12 text-center text-gray-400">መረጃዎችን በማምጣት ላይ...</div>
                 ) : (
@@ -735,10 +743,10 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
 
                     {/* ANC Appointments Schedule & Missed Appointment Markers */}
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                         <h4 className="font-bold text-gray-900 text-sm flex items-center gap-2">
-                          <Calendar className="w-4 h-4 text-emerald-600" />
-                          የቅድመ ወሊድ (ANC) የቀጠሮዎች ክትትል
+                          <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>የቅድመ ወሊድ (ANC) የቀጠሮዎች ክትትል</span>
                         </h4>
                         <span className="text-[11px] text-gray-500">ቀጠሮውን ለማረጋገጥ ወይም እንዳመለጠ ለማመልከት ይጫኑ</span>
                       </div>
@@ -758,9 +766,9 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                           }
 
                           return (
-                            <div key={week} className="p-3 hover:bg-gray-50 transition-colors flex items-center justify-between gap-3">
-                              <div>
-                                <div className="font-bold text-gray-800 flex items-center gap-2">
+                            <div key={week} className="p-3 hover:bg-gray-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                              <div className="min-w-0">
+                                <div className="font-bold text-gray-800 flex flex-wrap items-center gap-2">
                                   <span>ሳምንት {week} ክትትል</span>
                                   {status === 'completed' && (
                                     <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-1">
@@ -833,7 +841,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                         <button
                           type="submit"
                           disabled={sendingReminder}
-                          className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                          className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>{sendingReminder ? 'በመላክ ላይ...' : 'ማሳሰቢያ ላክ (Send to Patient)'}</span>
@@ -866,16 +874,16 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
       {/* Modal 3: Mark Missed Appointment / Reason */}
       <AnimatePresence>
         {missedApptModal && (
-          <div className="fixed inset-0 z-110 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-5 space-y-4"
+              className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h4 className="font-bold text-sm text-gray-900">የቀጠሮ ሁኔታ ማዘመኛ</h4>
-                <button onClick={() => setMissedApptModal(null)}>
+                <button type="button" onClick={() => setMissedApptModal(null)}>
                   <X className="w-4 h-4 text-gray-400" />
                 </button>
               </div>
@@ -901,7 +909,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                 <button
                   type="button"
                   onClick={() => handleMarkAppointmentStatus('completed')}
-                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   ቀጠሮው ተሳክቷል (Mark Completed)
@@ -910,7 +918,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                 <button
                   type="button"
                   onClick={() => handleMarkAppointmentStatus('missed')}
-                  className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                 >
                   <AlertTriangle className="w-4 h-4" />
                   ቀጠሮው አምልጧል (Mark Missed)
@@ -928,6 +936,9 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
           </div>
         )}
       </AnimatePresence>
+        </>,
+        document.body
+      )}
     </div>
   );
 };

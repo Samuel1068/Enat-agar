@@ -1,0 +1,20 @@
+{
+  "name": "Enat Agar - የእናት አጋር",
+  "short_name": "Enat Agar",
+  "description": "Ethiopian maternal and antenatal care (ANC) tracker and appointment reminder platform.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0D9488",
+  "lang": "am",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
