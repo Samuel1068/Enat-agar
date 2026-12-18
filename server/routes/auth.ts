@@ -97,6 +97,11 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    if (user.is_active === false) {
+      res.status(403).json({ error: 'ይህ አካውንት ታግዷል፤ አስተዳዳሪውን ያነጋግሩ (This account has been deactivated. Contact the administrator).' });
+      return;
+    }
+
     const token = signJwt(
       { id: user.id, phone: user.phone, role: user.role, name: user.name },
       JWT_SECRET
@@ -152,6 +157,69 @@ router.get('/me', authenticateToken, async (req: AuthRequest, res: Response): Pr
   } catch (err: any) {
     console.error('Auth /me error:', err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// PUT /api/auth/password (Change own password)
+router.put('/password', authenticateToken, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { current_password, new_password } = req.body;
+    if (!current_password || !new_password) {
+      res.status(400).json({ error: 'የአሁኑን እና አዲሱን የይለፍ ቃል ያስገቡ (Current and new password are required).' });
+      return;
+    }
+    if (String(new_password).length < 6) {
+      res.status(400).json({ error: 'አዲሱ የይለፍ ቃል ቢያንስ 6 ፊደል መሆን አለበት (New password must be at least 6 characters).' });
+      return;
+    }
+    const user = await dataService.getUserById(req.user!.id);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const isMatch = await bcrypt.compare(String(current_password), user.password_hash);
+    if (!isMatch) {
+      res.status(401).json({ error: 'የአሁኑ የይለፍ ቃል የተሳሳተ ነው (Current password is incorrect).' });
+      return;
+    }
+    await dataService.updatePasswordHash(user.id, await bcrypt.hash(String(new_password), 10));
+    res.json({ message: 'የይለፍ ቃል ተቀይሯል (Password changed successfully)' });
+  } catch (err: any) {
+    console.error('Change password error:', err);
+    res.status(500).json({ error: 'Failed to change password' });
+  }
+});
+
+// PUT /api/auth/profile (Staff update own display details)
+router.put('/profile', authenticateToken, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    if (req.user!.role === 'patient') {
+      res.status(403).json({ error: 'Patients update their profile from the patient app' });
+      return;
+    }
+    const { name, specialty, facility_name } = req.body;
+    await dataService.updateStaffProfile(req.user!.id, {
+      name: name ? String(name).trim() : undefined,
+      specialty: specialty ? String(specialty).trim() : undefined,
+      facility_name: facility_name ? String(facility_name).trim() : undefined
+    });
+    const user = await dataService.getUserById(req.user!.id);
+    res.json({
+      message: 'Profile updated',
+      user: {
+        id: user.id,
+        phone: user.phone,
+        id_number: user.id_number,
+        name: user.name,
+        role: user.role,
+        age: user.age,
+        specialty: user.specialty,
+        facility_name: user.facility_name
+      }
+    });
+  } catch (err: any) {
+    console.error('Update profile error:', err);
+    res.status(500).json({ error: 'Failed to update profile' });
   }
 });
 

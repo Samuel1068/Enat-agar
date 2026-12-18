@@ -1,701 +1,940 @@
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Shield,
-  Users,
-  Stethoscope,
-  AlertTriangle,
-  Calendar,
-  UserPlus,
-  Search,
-  ChevronRight,
-  ChevronDown,
-  Phone,
-  Activity,
-  X,
-  Plus,
-  Trash2,
-  Building2,
-  Clock,
-  CheckCircle2,
-  BarChart3,
-  Settings,
-  ClipboardList,
-  Menu,
+  AlertTriangle, Ban, CalendarDays, CalendarRange, ChevronRight, ClipboardList, Download, HeartPulse,
+  LayoutDashboard, Link2, Phone, Printer, Settings2, Shield, ShieldCheck, Stethoscope, UserCog, UserPlus, Users
 } from 'lucide-react';
 import { api } from '../api';
-import { User, AdminStats, CustomHoliday } from '../types';
-import { formatEC, formatLocalYMD, parseLocalYMD, setCustomHolidays } from '../lib/ethiopian-calendar';
-import { EthiopianDatePicker } from './EthiopianDatePicker';
+import type { AdminAccountRow, AdminClinicianRow, AdminPatientRow, AdminStats, CustomHoliday, User } from '../types';
+import { getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
+import { BUILT_IN_HOLIDAYS, currentEthiopianYear, presetYMD } from '../lib/holidays';
+import { PatientInsight, daysUntil, formatDual, getPatientInsight, matchesSearch, relativeDayLabel } from '../lib/staff';
+import { downloadCsv, dateStamp } from '../lib/export';
+import { parseLocalYMD } from '../lib/ethiopian-calendar';
 import { cn } from '../lib/utils';
+import { StaffRoot, StaffShell, StaffTab } from './staff/StaffShell';
+import {
+  Alert, Avatar, Badge, Button, Card, CardHeader, EmptyState, FilterChips, LoadingBlock, SearchInput, SectionTitle,
+  Segmented, Sheet, StatCard, useInputClass, useStaffTheme, useToast
+} from './staff/ui';
+import { PatientForm } from './staff/PatientForm';
+import { StaffAccountForm } from './staff/StaffAccountForm';
+import { AccountCard, PatientDetail } from './staff/PatientDetail';
+import { HolidaySettings } from './staff/HolidaySettings';
+import { AccountSettings, SystemStatusCard } from './staff/AccountSettings';
 
-// ── Theme constants ──────────────────────────────────────────────────────────
-const COLORS = {
-  primary: '#4F46E5',
-  primaryDark: '#3730A3',
-  primaryLight: '#EEF2FF',
-  accent: '#6366F1',
-  bg: '#F8FAFC',
-  card: '#FFFFFF',
-  text: '#1E293B',
-  muted: '#64748B',
-  border: '#C7D2FE',
-  danger: '#EF4444',
-  warning: '#F59E0B',
-  success: '#10B981',
-};
-
-type AdminView = 'overview' | 'patients' | 'clinicians' | 'holidays';
+type AdminTab = 'dashboard' | 'registration' | 'patients' | 'clinicians';
+type View = AdminTab | 'settings';
+type PatientFilter = 'all' | 'followup' | 'risk' | 'unassigned' | 'week' | 'inactive';
+type RegistrationKind = 'patient' | 'clinician' | 'admin' | 'assign';
 
 interface AdminDashboardProps {
   currentUser: User;
+  onLogout: () => void;
+  onUserUpdated: (u: User) => void;
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) => {
-  const [view, setView] = useState<AdminView>('overview');
+interface PatientEntry {
+  row: AdminPatientRow;
+  insight: PatientInsight;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => (
+  <StaffRoot role="admin">
+    <AdminPortal {...props} />
+  </StaffRoot>
+);
+
+function AdminPortal({ currentUser, onLogout, onUserUpdated }: AdminDashboardProps) {
+  const [view, setView] = useState<View>('dashboard');
   const [stats, setStats] = useState<AdminStats | null>(null);
-  const [patients, setPatients] = useState<any[]>([]);
-  const [clinicians, setClinicians] = useState<any[]>([]);
-  const [holidays, setHolidays] = useState<CustomHoliday[]>([]);
+  const [patients, setPatients] = useState<AdminPatientRow[]>([]);
+  const [clinicians, setClinicians] = useState<AdminClinicianRow[]>([]);
+  const [admins, setAdmins] = useState<AdminAccountRow[]>([]);
+  const [holidays, setHolidays] = useState<CustomHoliday[]>(() => getCustomHolidays());
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Holiday management state
-  const [holidayName, setHolidayName] = useState('');
-  const [holidayCalendarType, setHolidayCalendarType] = useState<'ethiopian' | 'gregorian'>('ethiopian');
-  const [holidayDateYMD, setHolidayDateYMD] = useState(() => formatLocalYMD(new Date()));
-  const [holidaySaving, setHolidaySaving] = useState(false);
-  const [holidayError, setHolidayError] = useState<string | null>(null);
-  const [holidaySuccess, setHolidaySuccess] = useState<string | null>(null);
+  const [patientFilter, setPatientFilter] = useState<PatientFilter>('all');
+  const [registrationKind, setRegistrationKind] = useState<RegistrationKind>('patient');
+  const [openPatientId, setOpenPatientId] = useState<number | null>(null);
+  const [openClinicianId, setOpenClinicianId] = useState<number | null>(null);
 
-  // Expanded clinician dropdown
-  const [expandedClinicianId, setExpandedClinicianId] = useState<number | null>(null);
-
-  // New clinician modal
-  const [showAddClinicianModal, setShowAddClinicianModal] = useState(false);
-  const [newPhone, setNewPhone] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newIdNumber, setNewIdNumber] = useState('');
-  const [newSpecialty, setNewSpecialty] = useState('Midwife Specialist');
-  const [newFacility, setNewFacility] = useState('Addis Ababa Health Center');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [formSuccess, setFormSuccess] = useState<string |null>(null);
-
-  // Mobile sidebar
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
-    setLoading(true);
+  const load = useCallback(async (initial = false) => {
+    initial ? setLoading(true) : setRefreshing(true);
+    setLoadError(null);
     try {
-      const [statsRes, patientsRes, cliniciansRes, holidaysRes] = await Promise.all([
-        api.getAdminOverview().catch(() => ({ stats: { totalPatients: 0, totalClinicians: 0, missedAppointments: 0, scheduledAppointments: 0 } })),
-        api.getAllPatients().catch(() => ({ patients: [] })),
-        api.getAllClinicians().catch(() => ({ clinicians: [] })),
-        api.getHolidays().catch(() => ({ holidays: [] }))
+      const [s, p, c, a, h] = await Promise.all([
+        api.getAdminOverview(),
+        api.getAllPatients(),
+        api.getAllClinicians(),
+        api.getAllAdmins(),
+        api.getHolidays().catch(() => ({ holidays: getCustomHolidays() }))
       ]);
-      setStats(statsRes.stats);
-      setPatients(patientsRes.patients || []);
-      setClinicians(cliniciansRes.clinicians || []);
-      const fetchedHolidays = holidaysRes.holidays || [];
-      setHolidays(fetchedHolidays);
-      setCustomHolidays(fetchedHolidays);
+      setStats(s.stats);
+      setPatients(p.patients || []);
+      setClinicians(c.clinicians || []);
+      setAdmins(a.admins || []);
+      setCustomHolidays(h.holidays || []);
+      setHolidays(h.holidays || []);
     } catch (err: any) {
-      console.error('Failed to load admin data', err);
+      setLoadError(err.message || 'መረጃዎችን ማምጣት አልተቻለም');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
-  const handleSaveHoliday = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setHolidayError(null);
-    setHolidaySuccess(null);
-    if (!holidayName.trim()) {
-      setHolidayError('የበዓሉን ስም ያስገቡ');
-      return;
-    }
-    setHolidaySaving(true);
-    try {
-      await api.createHoliday({ name: holidayName.trim(), holiday_date: holidayDateYMD, calendar_type: holidayCalendarType });
-      const res = await api.getHolidays();
-      const updated = res.holidays || [];
-      setHolidays(updated);
-      setCustomHolidays(updated);
-      setHolidayName('');
-      setHolidaySuccess('በዓሉ በተሳካ ሁኔታ ተመዝግቧል');
-    } catch (err: any) {
-      setHolidayError(err.message || 'በዓሉን መመዝገብ አልተቻለም');
-    } finally {
-      setHolidaySaving(false);
-    }
-  };
+  useEffect(() => { load(true); }, [load]);
 
-  const handleDeleteHoliday = async (id?: number) => {
-    if (!id) return;
-    try {
-      await api.deleteHoliday(id);
-      const updated = holidays.filter(h => h.id !== id);
-      setHolidays(updated);
-      setCustomHolidays(updated);
-    } catch (err: any) {
-      setHolidayError(err.message || 'በዓሉን ማጥፋት አልተቻለም');
-    }
-  };
-
-  const handleCreateClinician = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setFormSuccess(null);
-    try {
-      await api.createClinician({
-        phone: newPhone,
-        name: newName,
-        password: newPassword,
-        id_number: newIdNumber || undefined,
-        specialty: newSpecialty,
-        facility_name: newFacility
-      });
-      setFormSuccess('የጤና ባለሙያ አካውንት በተሳካ ሁኔታ ተፈጥሯል!');
-      setNewPhone(''); setNewName(''); setNewPassword('');
-      await loadData();
-      setTimeout(() => setShowAddClinicianModal(false), 1500);
-    } catch (err: any) {
-      setFormError(err.message || 'አካውንቱን መፍጠር አልተቻለም');
-    }
-  };
-
-  const filteredPatients = patients.filter(p =>
-    p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.phone?.includes(searchTerm) ||
-    (p.id_number && p.id_number.toLowerCase().includes(searchTerm.toLowerCase()))
+  // Insights depend on holidays (visits shift past them), so recompute when they change.
+  const entries: PatientEntry[] = useMemo(
+    () => patients.map(row => ({ row, insight: getPatientInsight(row) })),
+    [patients, holidays]
   );
 
-  const filteredClinicians = clinicians.filter(c =>
-    c.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    c.phone?.includes(searchTerm) ||
-    c.facility_name?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const counts = useMemo(() => ({
+    followup: entries.filter(e => e.insight.needsFollowUp).length,
+    risk: entries.filter(e => e.insight.isHighRisk && e.insight.isActive).length,
+    unassigned: entries.filter(e => e.row.clinicians.length === 0).length,
+    week: entries.filter(e => e.insight.nextVisit && daysUntil(e.insight.nextVisit.date) <= 7).length,
+    inactive: entries.filter(e => e.row.is_active === false).length,
+    active: entries.filter(e => e.insight.isActive).length
+  }), [entries]);
 
-  // ── Sidebar Nav ──────────────────────────────────────────────────────────
-  const navItems: { id: AdminView; label: string; icon: any; badge?: number }[] = [
-    { id: 'overview', label: 'አጠቃላይ እይታ', icon: BarChart3 },
-    { id: 'patients', label: 'ታካሚዎች', icon: Users, badge: patients.length },
-    { id: 'clinicians', label: 'ባለሙያዎች', icon: Stethoscope, badge: clinicians.length },
-    { id: 'holidays', label: 'በዓላት', icon: Calendar, badge: holidays.length },
+  const openPatients = (filter: PatientFilter) => {
+    setPatientFilter(filter);
+    setView('patients');
+  };
+  const openRegistration = (kind: RegistrationKind) => {
+    setRegistrationKind(kind);
+    setView('registration');
+  };
+
+  const tabs: StaffTab<AdminTab>[] = [
+    { id: 'dashboard', label: 'ዳሽቦርድ', icon: LayoutDashboard },
+    { id: 'registration', label: 'ምዝገባ', icon: UserPlus },
+    { id: 'patients', label: 'ታካሚዎች', icon: Users, badge: counts.followup },
+    { id: 'clinicians', label: 'ባለሙያዎች', icon: Stethoscope }
   ];
 
-  const renderNavItem = (item: typeof navItems[0]) => (
-    <button
-      key={item.id}
-      onClick={() => { setView(item.id); setSidebarOpen(false); }}
-      className={cn(
-        'sidebar-item w-full',
-        view === item.id
-          ? 'text-white shadow-md'
-          : 'text-gray-700 hover:bg-indigo-50'
-      )}
-      style={view === item.id ? { backgroundColor: COLORS.primary } : {}}
+  const titles: Record<View, [string, string]> = {
+    dashboard: ['ዳሽቦርድ', formatDual(new Date(), true)],
+    registration: ['ምዝገባ', 'ታካሚዎችን፣ ባለሙያዎችን እና አስተዳዳሪዎችን ይመዝግቡ'],
+    patients: ['ታካሚዎች', `${patients.length} የተመዘገቡ እናቶች`],
+    clinicians: ['የጤና ባለሙያዎች', `${clinicians.length} ባለሙያዎች`],
+    settings: ['ቅንብሮች', 'በዓላት፣ አካውንቶች እና ሲስተም']
+  };
+
+  const exportPatients = (list: PatientEntry[]) => downloadCsv<PatientEntry>(`enat-agar-patients-${dateStamp()}.csv`, list, [
+    { header: 'Name', value: e => e.row.name },
+    { header: 'Phone', value: e => e.row.phone },
+    { header: 'MRN', value: e => e.row.id_number },
+    { header: 'Age', value: e => e.row.age },
+    { header: 'GA (weeks)', value: e => (e.insight.hasDates ? `${e.insight.gaWeeks}+${e.insight.gaDays}` : '') },
+    { header: 'EDD (GC)', value: e => (e.insight.edd ? dateStamp(e.insight.edd) : '') },
+    { header: 'Next visit (GC)', value: e => (e.insight.nextVisit ? dateStamp(e.insight.nextVisit.date) : '') },
+    { header: 'Next visit week', value: e => e.insight.nextVisit?.week },
+    { header: 'Missed visits', value: e => e.insight.missed.length },
+    { header: 'Needs follow-up', value: e => (e.insight.needsFollowUp ? 'yes' : '') },
+    { header: 'Risk notes', value: e => e.row.risk_notes },
+    { header: 'Clinicians', value: e => e.row.clinicians.map(c => c.name).join('; ') },
+    { header: 'Account', value: e => (e.row.is_active === false ? 'deactivated' : 'active') },
+    { header: 'Registered', value: e => (e.row.created_at ? String(e.row.created_at).slice(0, 10) : '') }
+  ]);
+
+  const exportClinicians = () => downloadCsv<AdminClinicianRow>(`enat-agar-clinicians-${dateStamp()}.csv`, clinicians, [
+    { header: 'Name', value: c => c.name },
+    { header: 'Phone', value: c => c.phone },
+    { header: 'Staff ID', value: c => c.id_number },
+    { header: 'Specialty', value: c => c.specialty },
+    { header: 'Facility', value: c => c.facility_name },
+    { header: 'Patients', value: c => c.patient_count },
+    { header: 'Account', value: c => (c.is_active === false ? 'deactivated' : 'active') }
+  ]);
+
+  const headerActions = view === 'patients' ? (
+    <>
+      <Button variant="secondary" size="sm" icon={Download} onClick={() => exportPatients(entries)}>CSV</Button>
+      <Button variant="secondary" size="sm" icon={Printer} onClick={() => window.print()}>አትም</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('patient')}>ታካሚ መዝግብ</Button>
+    </>
+  ) : view === 'clinicians' ? (
+    <>
+      <Button variant="secondary" size="sm" icon={Download} onClick={exportClinicians}>CSV</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('clinician')}>ባለሙያ መዝግብ</Button>
+    </>
+  ) : undefined;
+
+  const openPatient = patients.find(p => p.id === openPatientId);
+  const openClinician = clinicians.find(c => c.id === openClinicianId) || null;
+
+  return (
+    <StaffShell
+      role="admin"
+      user={currentUser}
+      tabs={tabs}
+      active={view}
+      onNavigate={setView}
+      title={titles[view][0]}
+      subtitle={titles[view][1]}
+      actions={headerActions}
+      onRefresh={() => load()}
+      refreshing={refreshing}
+      onLogout={onLogout}
     >
-      <item.icon className="w-5 h-5 shrink-0" />
-      <span className="font-semibold text-sm">{item.label}</span>
-      {item.badge !== undefined && view !== item.id && (
-        <span className="ml-auto text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">
-          {item.badge}
-        </span>
+      {loadError && <div className="mb-4"><Alert tone="danger">{loadError}</Alert></div>}
+      {loading ? (
+        <LoadingBlock />
+      ) : (
+        <>
+          {view === 'dashboard' && (
+            <DashboardView
+              stats={stats}
+              entries={entries}
+              clinicians={clinicians}
+              holidays={holidays}
+              counts={counts}
+              onOpenPatients={openPatients}
+              onOpenPatient={setOpenPatientId}
+              onOpenClinician={setOpenClinicianId}
+              onRegister={openRegistration}
+              onOpenSettings={() => setView('settings')}
+            />
+          )}
+          {view === 'registration' && (
+            <RegistrationView
+              kind={registrationKind}
+              onKindChange={setRegistrationKind}
+              clinicians={clinicians}
+              entries={entries}
+              onCreated={() => load()}
+            />
+          )}
+          {view === 'patients' && (
+            <PatientsView
+              entries={entries}
+              clinicians={clinicians}
+              filter={patientFilter}
+              onFilterChange={setPatientFilter}
+              counts={counts}
+              onOpen={setOpenPatientId}
+              onExport={exportPatients}
+            />
+          )}
+          {view === 'clinicians' && (
+            <CliniciansView clinicians={clinicians} entries={entries} onOpen={setOpenClinicianId} onRegister={() => openRegistration('clinician')} />
+          )}
+          {view === 'settings' && (
+            <SettingsView
+              currentUser={currentUser}
+              admins={admins}
+              holidays={holidays}
+              onHolidaysChange={setHolidays}
+              onUserUpdated={onUserUpdated}
+              onChanged={() => load()}
+              onAddAdmin={() => openRegistration('admin')}
+            />
+          )}
+        </>
       )}
-    </button>
-  );
 
-  // ── Stat Card Component ──────────────────────────────────────────────────
-  const StatCard = ({ label, value, icon: Icon, color, subtext }: {
-    label: string; value: string | number; icon: any; color: string; subtext?: string;
-  }) => (
-    <div className="bg-white rounded-2xl border border-indigo-100 p-4 shadow-sm">
-      <div className="flex items-center justify-between">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: `${color}15` }}>
-          <Icon className="w-5 h-5" style={{ color }} />
-        </div>
-      </div>
-      <p className="text-2xl font-extrabold mt-3 text-gray-900">{value}</p>
-      <p className="text-[11px] text-gray-500 font-medium">{label}</p>
-      {subtext && <p className="text-[10px] text-gray-400 mt-0.5">{subtext}</p>}
-    </div>
+      <PatientDetail
+        patientId={openPatientId}
+        onClose={() => setOpenPatientId(null)}
+        onChanged={() => load()}
+        role="admin"
+        clinicians={clinicians}
+        careTeam={openPatient?.clinicians}
+        isActive={openPatient?.is_active !== false}
+      />
+      <ClinicianSheet
+        clinician={openClinician}
+        entries={entries}
+        onClose={() => setOpenClinicianId(null)}
+        onOpenPatient={(id) => setOpenPatientId(id)}
+        onChanged={() => load()}
+      />
+    </StaffShell>
   );
+}
 
-  // ── Overview View ────────────────────────────────────────────────────────
-  const renderOverview = () => (
+// ── Dashboard ─────────────────────────────────────────────────────────────────
+function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPatients, onOpenPatient, onOpenClinician, onRegister, onOpenSettings }: {
+  stats: AdminStats | null;
+  entries: PatientEntry[];
+  clinicians: AdminClinicianRow[];
+  holidays: CustomHoliday[];
+  counts: { followup: number; risk: number; unassigned: number; week: number; inactive: number; active: number };
+  onOpenPatients: (f: PatientFilter) => void;
+  onOpenPatient: (id: number) => void;
+  onOpenClinician: (id: number) => void;
+  onRegister: (k: RegistrationKind) => void;
+  onOpenSettings: () => void;
+}) {
+  const theme = useStaffTheme();
+  const followUps = entries.filter(e => e.insight.needsFollowUp).slice(0, 6);
+  const thisWeek = entries
+    .filter(e => e.insight.nextVisit && daysUntil(e.insight.nextVisit.date) <= 7)
+    .sort((a, b) => a.insight.nextVisit!.date.getTime() - b.insight.nextVisit!.date.getTime())
+    .slice(0, 6);
+  const activeClinicians = clinicians.filter(c => c.is_active !== false);
+  const maxLoad = Math.max(1, ...activeClinicians.map(c => c.patient_count));
+
+  const upcomingHolidays = useMemo(() => {
+    const year = currentEthiopianYear();
+    const all = [
+      ...holidays.map(h => ({ name: h.name, date: parseLocalYMD(h.holiday_date) })),
+      ...[year, year + 1].flatMap(y => BUILT_IN_HOLIDAYS.map(b => ({ name: b.name, date: parseLocalYMD(presetYMD(b, y)!) })))
+    ];
+    return all.filter(h => daysUntil(h.date) >= 0).sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, 4);
+  }, [holidays]);
+
+  const completed = stats?.completedAppointments ?? 0;
+  const missed = stats?.missedAppointments ?? 0;
+  const attendance = completed + missed > 0 ? Math.round((completed / (completed + missed)) * 100) : null;
+
+  return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="rounded-2xl p-5 sm:p-6 text-white relative overflow-hidden"
-        style={{ background: `linear-gradient(135deg, ${COLORS.primaryDark}, ${COLORS.primary})` }}>
-        <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -translate-y-1/2 translate-x-1/4" />
-        <div className="relative z-10">
-          <p className="text-indigo-200 text-[10px] font-bold uppercase tracking-widest">ዋና አስተዳዳሪ ፖርታል</p>
-          <h2 className="text-lg sm:text-xl font-bold mt-1">{currentUser.name}</h2>
-          <p className="text-xs text-indigo-200 mt-0.5">ሁሉንም ታካሚዎች፣ ባለሙያዎች እና የቀጠሮ መረጃዎችን መቆጣጠሪያ</p>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        <StatCard label="የተመዘገቡ እናቶች" value={entries.length} icon={Users} hint={`${counts.active} በክትትል ላይ`} onClick={() => onOpenPatients('all')} />
+        <StatCard label="ንቁ ባለሙያዎች" value={activeClinicians.length} icon={Stethoscope} tone="success" hint={`${clinicians.length} በአጠቃላይ`} />
+        <StatCard label="ክትትል የሚያስፈልጋቸው" value={counts.followup} icon={AlertTriangle} tone="danger" hint="ያመለጡ / ያልተረጋገጡ" onClick={() => onOpenPatients('followup')} />
+        <StatCard label="በዚህ ሳምንት ቀጠሮ" value={counts.week} icon={CalendarRange} tone="info" hint="በ7 ቀናት ውስጥ" onClick={() => onOpenPatients('week')} />
+        <StatCard label="ከፍተኛ ጥንቃቄ" value={counts.risk} icon={HeartPulse} tone="warning" onClick={() => onOpenPatients('risk')} />
+        <StatCard label="ያልተመደቡ" value={counts.unassigned} icon={Link2} tone={counts.unassigned ? 'warning' : 'neutral'} hint="ባለሙያ የሌላቸው" onClick={() => onOpenPatients('unassigned')} />
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="ጠቅላላ ታካሚዎች" value={stats?.totalPatients ?? patients.length} icon={Users} color={COLORS.primary} subtext="በሲስተሙ የተመዘገቡ" />
-        <StatCard label="የጤና ባለሙያዎች" value={stats?.totalClinicians ?? clinicians.length} icon={Stethoscope} color={COLORS.success} subtext="አዋላጆችና ዶክተሮች" />
-        <StatCard label="ያመለጡ ቀጠሮዎች" value={stats?.missedAppointments ?? 0} icon={AlertTriangle} color={COLORS.danger} subtext="ልዩ ክትትል የሚሹ" />
-        <StatCard label="ቀጣይ ቀጠሮዎች" value={stats?.scheduledAppointments ?? 0} icon={Calendar} color={COLORS.accent} subtext="የታቀዱ ANC ቀጠሮዎች" />
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <Button variant="secondary" icon={UserPlus} onClick={() => onRegister('patient')}>ታካሚ</Button>
+        <Button variant="secondary" icon={Stethoscope} onClick={() => onRegister('clinician')}>ባለሙያ</Button>
+        <Button variant="secondary" icon={Link2} onClick={() => onRegister('assign')}>መድብ</Button>
+        <Button variant="secondary" icon={CalendarDays} onClick={onOpenSettings}>በዓላት</Button>
       </div>
 
-      {/* Quick Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-5 space-y-3">
-          <h4 className="font-bold text-sm text-gray-800 flex items-center gap-2">
-            <Users className="w-4 h-4 text-indigo-600" />
-            በቅርብ የተመዘገቡ ታካሚዎች
-          </h4>
-          <div className="divide-y divide-gray-50">
-            {patients.slice(0, 5).map((p) => (
-              <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="font-bold text-gray-900 text-xs truncate block">{p.name}</span>
-                  <span className="text-gray-500 text-[11px]">{p.phone}</span>
-                </div>
-                <span className="text-xs font-bold shrink-0" style={{ color: COLORS.primary }}>{p.ga_weeks || 0} ሳምንት</span>
-              </div>
-            ))}
-            {patients.length === 0 && <p className="text-xs text-gray-400 italic">ምንም ታካሚ የለም</p>}
-          </div>
-        </div>
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+        <Card>
+          <CardHeader
+            icon={AlertTriangle}
+            title="ክትትል የሚያስፈልጋቸው እናቶች"
+            subtitle="ቀጠሮ ያመለጣቸው ወይም ከ14 ቀን በፊት ያልተረጋገጠ"
+            action={counts.followup > followUps.length ? <Button variant="ghost" size="sm" onClick={() => onOpenPatients('followup')}>ሁሉንም ({counts.followup})</Button> : undefined}
+          />
+          {followUps.length === 0 ? (
+            <EmptyState icon={ShieldCheck} title="ሁሉም በሰዓቱ ናቸው" hint="ያመለጠ ወይም ያልተረጋገጠ ቀጠሮ የለም።" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {followUps.map(e => <li key={e.row.id} className="flex items-center gap-2 pr-3"><PatientRowCompact entry={e} onOpen={onOpenPatient} /></li>)}
+            </ul>
+          )}
+        </Card>
 
-        <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-5 space-y-3">
-          <h4 className="font-bold text-sm text-gray-800 flex items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-emerald-600" />
-            ባለሙያዎች እና የታካሚ ብዛት
-          </h4>
-          <div className="divide-y divide-gray-50">
-            {clinicians.slice(0, 5).map((c) => (
-              <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="font-bold text-gray-900 text-xs truncate block">{c.name}</span>
-                  <span className="text-gray-500 text-[11px] truncate">{c.facility_name}</span>
-                </div>
-                <span className="bg-indigo-50 text-indigo-700 text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0">
-                  {c.patient_count || 0} ታካሚዎች
-                </span>
+        <Card>
+          <CardHeader icon={CalendarRange} title="የዚህ ሳምንት ቀጠሮዎች" subtitle="በሁሉም ተቋማት" />
+          {thisWeek.length === 0 ? (
+            <EmptyState icon={CalendarDays} title="በሚቀጥሉት 7 ቀናት ቀጠሮ የለም" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {thisWeek.map(e => (
+                <li key={e.row.id}>
+                  <button type="button" onClick={() => onOpenPatient(e.row.id)} className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50">
+                    <div className={cn('w-12 text-center rounded-xl py-1.5 shrink-0', theme.soft)}>
+                      <span className={cn('block text-[10px] font-bold', theme.text)}>ሳምንት</span>
+                      <span className={cn('block text-base font-extrabold leading-none', theme.textStrong)}>{e.insight.nextVisit!.week}</span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{formatDual(e.insight.nextVisit!.date, true)}</p>
+                    </div>
+                    <Badge tone={daysUntil(e.insight.nextVisit!.date) === 0 ? 'accent' : 'neutral'}>{relativeDayLabel(e.insight.nextVisit!.date)}</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader icon={Stethoscope} title="የባለሙያዎች የስራ ጫና" subtitle="በእያንዳንዱ ባለሙያ ስር ያሉ ታካሚዎች" />
+          {activeClinicians.length === 0 ? (
+            <EmptyState icon={Stethoscope} title="ገና ባለሙያ አልተመዘገበም" action={<Button size="sm" onClick={() => onRegister('clinician')}>ባለሙያ መዝግብ</Button>} />
+          ) : (
+            <ul className="p-4 space-y-3">
+              {[...activeClinicians].sort((a, b) => b.patient_count - a.patient_count).slice(0, 8).map(c => (
+                <li key={c.id}>
+                  <button type="button" onClick={() => onOpenClinician(c.id)} className="w-full text-left group">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-800 truncate group-hover:underline">{c.name}</span>
+                      <span className="text-slate-500 tabular-nums shrink-0">{c.patient_count}</span>
+                    </div>
+                    <div className="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div className={cn('h-full rounded-full', theme.dot)} style={{ width: `${(c.patient_count / maxLoad) * 100}%` }} />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-0.5 truncate">{c.facility_name}</p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <div className="space-y-4">
+          <Card>
+            <CardHeader icon={ClipboardList} title="የቀጠሮ ውጤቶች" subtitle="ባለሙያዎች ከመዘገቡት" />
+            <div className="p-4 grid grid-cols-3 gap-3 text-center">
+              <div>
+                <p className="text-2xl font-extrabold text-emerald-600 tabular-nums">{completed}</p>
+                <p className="text-[11px] text-slate-500">ተጠናቀዋል</p>
               </div>
-            ))}
-            {clinicians.length === 0 && <p className="text-xs text-gray-400 italic">ምንም ባለሙያ የለም</p>}
-          </div>
+              <div>
+                <p className="text-2xl font-extrabold text-red-600 tabular-nums">{missed}</p>
+                <p className="text-[11px] text-slate-500">አምልጠዋል</p>
+              </div>
+              <div>
+                <p className="text-2xl font-extrabold text-slate-800 tabular-nums">{attendance === null ? '—' : `${attendance}%`}</p>
+                <p className="text-[11px] text-slate-500">የመገኘት መጠን</p>
+              </div>
+            </div>
+          </Card>
+          <Card>
+            <CardHeader
+              icon={CalendarDays}
+              title="ቀጣይ በዓላት"
+              action={<Button variant="ghost" size="sm" onClick={onOpenSettings}>አስተዳድር</Button>}
+            />
+            <ul className="divide-y divide-slate-100">
+              {upcomingHolidays.map(h => (
+                <li key={h.name + h.date.toISOString()} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-800 truncate">{h.name}</p>
+                    <p className="text-[11px] text-slate-500">{formatDual(h.date, true)}</p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-500 shrink-0">{relativeDayLabel(h.date)}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
         </div>
       </div>
     </div>
   );
+}
 
-  // ── Patients View ────────────────────────────────────────────────────────
-  const renderPatientsView = () => (
-    <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-indigo-100 p-3 shadow-sm">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-gray-400" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="ሁሉንም ታካሚዎች በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..."
-            className="w-full pl-10 pr-4 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-          />
+function followUpReason(insight: PatientInsight): string {
+  const lastMissed = insight.missed[insight.missed.length - 1];
+  if (lastMissed) return `ሳምንት ${lastMissed.week} አምልጧል${lastMissed.record?.missed_reason ? ` — ${lastMissed.record.missed_reason}` : ''}`;
+  const overdue = insight.overdue[0];
+  if (overdue) return `ሳምንት ${overdue.week} (${relativeDayLabel(overdue.date)}) አልተረጋገጠም`;
+  return '';
+}
+
+function PatientRowCompact({ entry: { row, insight }, onOpen }: { entry: PatientEntry; onOpen: (id: number) => void }) {
+  return (
+    <>
+      <button type="button" onClick={() => onOpen(row.id)} className="flex-1 min-w-0 px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50">
+        <Avatar name={row.name} className="w-9 h-9" />
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-slate-900 truncate">{row.name}</p>
+          <p className="text-[11px] text-red-600 truncate">{followUpReason(insight)}</p>
+          <p className="text-[11px] text-slate-400 truncate">{row.clinicians.map(c => c.name).join(', ') || 'ያልተመደበ'}</p>
         </div>
+      </button>
+      <a href={`tel:${row.phone}`} className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0" aria-label={`Call ${row.name}`}>
+        <Phone className="w-4 h-4" />
+      </a>
+    </>
+  );
+}
+
+// ── Registration ──────────────────────────────────────────────────────────────
+function RegistrationView({ kind, onKindChange, clinicians, entries, onCreated }: {
+  kind: RegistrationKind;
+  onKindChange: (k: RegistrationKind) => void;
+  clinicians: AdminClinicianRow[];
+  entries: PatientEntry[];
+  onCreated: () => void;
+}) {
+  const facilities = useMemo(
+    () => [...new Set(clinicians.map(c => c.facility_name).filter((f): f is string => Boolean(f)))],
+    [clinicians]
+  );
+  const descriptions: Record<RegistrationKind, string> = {
+    patient: 'አዲስ እናት ይመዝግቡ እና ለባለሙያ ይመድቡ። ታካሚዋ በስልክ ቁጥሯ እና በሚሰጣት የይለፍ ቃል ትገባለች።',
+    clinician: 'አዋላጅ፣ ነርስ ወይም ዶክተር ይመዝግቡ። ባለሙያው ታካሚዎቹን መከታተል እና መልዕክት መላክ ይችላል።',
+    admin: 'ሌላ የሲስተም አስተዳዳሪ ይጨምሩ።',
+    assign: 'ታካሚዎችን ለባለሙያዎች ይመድቡ ወይም ከአንዱ ወደ ሌላው ያዛውሩ።'
+  };
+
+  return (
+    <div className="max-w-3xl space-y-4">
+      <Segmented
+        value={kind}
+        onChange={onKindChange}
+        options={[
+          { value: 'patient', label: 'ታካሚ', icon: Users },
+          { value: 'clinician', label: 'ባለሙያ', icon: Stethoscope },
+          { value: 'admin', label: 'አስተዳዳሪ', icon: Shield },
+          { value: 'assign', label: 'መመደብ', icon: Link2 }
+        ]}
+      />
+      <p className="text-xs text-slate-500 px-1">{descriptions[kind]}</p>
+      <Card className="p-4 sm:p-6">
+        {kind === 'patient' && (
+          <PatientForm
+            clinicians={clinicians}
+            onSubmit={async (payload) => {
+              const res = await api.adminRegisterPatient(payload);
+              onCreated();
+              return { tempPassword: res.tempPassword };
+            }}
+          />
+        )}
+        {kind === 'clinician' && (
+          <div key="clinician"><StaffAccountForm
+            kind="clinician"
+            facilities={facilities}
+            onSubmit={async (payload) => {
+              const res = await api.createClinician(payload);
+              onCreated();
+              return { tempPassword: res.tempPassword };
+            }}
+          /></div>
+        )}
+        {kind === 'admin' && (
+          <div key="admin"><StaffAccountForm
+            kind="admin"
+            facilities={facilities}
+            onSubmit={async (payload) => {
+              const res = await api.createAdmin(payload);
+              onCreated();
+              return { tempPassword: res.tempPassword };
+            }}
+          /></div>
+        )}
+        {kind === 'assign' && <AssignPanel clinicians={clinicians} entries={entries} onChanged={onCreated} />}
+      </Card>
+    </div>
+  );
+}
+
+function AssignPanel({ clinicians, entries, onChanged }: { clinicians: AdminClinicianRow[]; entries: PatientEntry[]; onChanged: () => void }) {
+  const toast = useToast();
+  const inputCls = useInputClass();
+  const [search, setSearch] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [choice, setChoice] = useState<Record<number, string>>({});
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const active = clinicians.filter(c => c.is_active !== false);
+
+  const list = entries
+    .filter(e => (showAll ? true : e.row.clinicians.length === 0))
+    .filter(e => matchesSearch(search, e.row.name, e.row.phone, e.row.id_number))
+    .slice(0, 50);
+
+  const assign = async (entry: PatientEntry) => {
+    const clinicianId = Number(choice[entry.row.id]);
+    if (!clinicianId) return;
+    setBusyId(entry.row.id);
+    try {
+      await api.assignPatient(entry.row.id, clinicianId, entry.row.clinicians.length > 0);
+      toast(`${entry.row.name} ተመድባለች`);
+      setChoice(c => ({ ...c, [entry.row.id]: '' }));
+      onChanged();
+    } catch (err: any) {
+      toast(err.message || 'መመደብ አልተቻለም', 'danger');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (active.length === 0) {
+    return <EmptyState icon={Stethoscope} title="መጀመሪያ ባለሙያ ይመዝግቡ" hint="ታካሚዎችን ለመመደብ ቢያንስ አንድ ንቁ ባለሙያ ያስፈልጋል።" />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <SearchInput value={search} onChange={setSearch} placeholder="በስም ወይም በስልክ ፈልግ..." />
+      <FilterChips
+        value={showAll ? 'all' : 'unassigned'}
+        onChange={(v) => setShowAll(v === 'all')}
+        options={[
+          { value: 'unassigned', label: 'ያልተመደቡ', count: entries.filter(e => e.row.clinicians.length === 0).length },
+          { value: 'all', label: 'ሁሉም (ለማዛወር)', count: entries.length }
+        ]}
+      />
+      {list.length === 0 ? (
+        <EmptyState icon={ShieldCheck} title={showAll ? 'ምንም ታካሚ አልተገኘም' : 'ሁሉም ታካሚዎች ተመድበዋል'} />
+      ) : (
+        <ul className="space-y-2">
+          {list.map(e => (
+            <li key={e.row.id} className="p-3 rounded-xl border border-slate-200 bg-white space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:gap-3">
+              <div className="flex items-center gap-3 min-w-0 sm:flex-1">
+                <Avatar name={e.row.name} className="w-9 h-9" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {e.row.phone}{e.row.clinicians.length > 0 && <> · አሁን፡ {e.row.clinicians.map(c => c.name).join(', ')}</>}
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2 sm:w-80 shrink-0">
+                <select className={cn(inputCls, 'min-h-[40px] py-2')} value={choice[e.row.id] || ''} onChange={(ev) => setChoice(c => ({ ...c, [e.row.id]: ev.target.value }))}>
+                  <option value="">ባለሙያ ይምረጡ...</option>
+                  {active.filter(c => !e.row.clinicians.some(x => x.id === c.id)).map(c => (
+                    <option key={c.id} value={c.id}>{c.name} ({c.patient_count})</option>
+                  ))}
+                </select>
+                <Button size="sm" disabled={!choice[e.row.id] || busyId === e.row.id} onClick={() => assign(e)}>
+                  {e.row.clinicians.length > 0 ? 'አዛውር' : 'መድብ'}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ── Patients ──────────────────────────────────────────────────────────────────
+function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onOpen, onExport }: {
+  entries: PatientEntry[];
+  clinicians: AdminClinicianRow[];
+  filter: PatientFilter;
+  onFilterChange: (f: PatientFilter) => void;
+  counts: { followup: number; risk: number; unassigned: number; week: number; inactive: number };
+  onOpen: (id: number) => void;
+  onExport: (list: PatientEntry[]) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [clinicianId, setClinicianId] = useState('');
+  const inputCls = useInputClass();
+
+  const filtered = entries.filter(({ row, insight }) => {
+    if (!matchesSearch(search, row.name, row.phone, row.id_number)) return false;
+    if (clinicianId && !row.clinicians.some(c => String(c.id) === clinicianId)) return false;
+    switch (filter) {
+      case 'followup': return insight.needsFollowUp;
+      case 'risk': return insight.isHighRisk && insight.isActive;
+      case 'unassigned': return row.clinicians.length === 0;
+      case 'week': return Boolean(insight.nextVisit && daysUntil(insight.nextVisit.date) <= 7);
+      case 'inactive': return row.is_active === false;
+      default: return true;
+    }
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..." /></div>
+        <select className={cn(inputCls, 'sm:w-56')} value={clinicianId} onChange={(e) => setClinicianId(e.target.value)} aria-label="Filter by clinician">
+          <option value="">ሁሉም ባለሙያዎች</option>
+          {clinicians.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </div>
+      <div className="print:hidden">
+        <FilterChips
+          value={filter}
+          onChange={onFilterChange}
+          options={[
+            { value: 'all', label: 'ሁሉም', count: entries.length },
+            { value: 'followup', label: 'ክትትል ያስፈልጋል', count: counts.followup },
+            { value: 'week', label: 'በዚህ ሳምንት', count: counts.week },
+            { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: counts.risk },
+            { value: 'unassigned', label: 'ያልተመደቡ', count: counts.unassigned },
+            { value: 'inactive', label: 'የታገዱ', count: counts.inactive }
+          ]}
+        />
       </div>
 
-      <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-indigo-50">
-          <span className="font-bold text-sm text-gray-800">የታካሚዎች ዝርዝር ማውጫ ({filteredPatients.length})</span>
-        </div>
+      <div className="flex items-center justify-between px-0.5">
+        <p className="text-xs text-slate-500">{filtered.length} ታካሚዎች</p>
+        {filtered.length !== entries.length && filtered.length > 0 && (
+          <button type="button" onClick={() => onExport(filtered)} className="text-xs font-semibold text-slate-600 hover:underline print:hidden">
+            የተጣሩትን CSV አውርድ
+          </button>
+        )}
+      </div>
 
-        {filteredPatients.length === 0 ? (
-          <div className="p-8 text-center text-xs text-gray-400">
-            ምንም የተመዘገበ ታካሚ አልተገኘም።
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[600px]">
-              <thead className="bg-indigo-50/50 text-gray-600 font-semibold uppercase tracking-wider text-[10px]">
-                <tr>
-                  <th className="p-3.5">የታካሚ ስም</th>
-                  <th className="p-3.5">ስልክ ቁጥር</th>
-                  <th className="p-3.5">እድሜ</th>
-                  <th className="p-3.5">የእርግዝና ሳምንት</th>
-                  <th className="p-3.5">የተመደበለት ባለሙያ</th>
-                  <th className="p-3.5">ሁኔታ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {filteredPatients.map((p) => {
-                  const clinicianNames = p.clinicians?.map((c: any) => c.name).join(', ') || 'አልተመደበም';
-                  return (
-                    <tr key={p.id} className="hover:bg-indigo-50/30 transition-colors">
-                      <td className="p-3.5 font-bold text-gray-900">{p.name}</td>
-                      <td className="p-3.5 text-gray-600">{p.phone}</td>
-                      <td className="p-3.5 text-gray-600">{p.age ? `${p.age} ዓመት` : '-'}</td>
-                      <td className="p-3.5 font-bold" style={{ color: COLORS.primary }}>{p.ga_weeks || 0} ሳምንት</td>
-                      <td className="p-3.5">
-                        <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md font-medium text-[11px]">
-                          <Stethoscope className="w-3 h-3 text-emerald-600" />
-                          {clinicianNames}
-                        </span>
+      {filtered.length === 0 ? (
+        <Card><EmptyState icon={Users} title="ምንም ታካሚ አልተገኘም" hint="ፍለጋውን ወይም ማጣሪያውን ይቀይሩ።" /></Card>
+      ) : (
+        <>
+          {/* Phone: cards */}
+          <ul className="md:hidden space-y-2 print:hidden">
+            {filtered.map(e => (
+              <li key={e.row.id}>
+                <button type="button" onClick={() => onOpen(e.row.id)} className="w-full text-left">
+                  <Card className="p-3.5 flex items-center gap-3 active:scale-[0.99] transition-transform">
+                    <Avatar name={e.row.name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-bold text-slate-900 truncate">{e.row.name}</p>
+                        {e.row.is_active === false && <Ban className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">{e.row.phone} · {e.row.clinicians.map(c => c.name).join(', ') || 'ያልተመደበ'}</p>
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {e.insight.hasDates && <Badge tone="accent">{e.insight.gaWeeks} ሳምንት</Badge>}
+                        {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                        {e.insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
+                        {e.insight.nextVisit && <Badge>{relativeDayLabel(e.insight.nextVisit.date)}</Badge>}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
+                  </Card>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {/* Desktop + print: table */}
+          <Card className="hidden md:block print:block overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3">ታካሚ</th>
+                    <th className="px-4 py-3">የእርግዝና እድሜ</th>
+                    <th className="px-4 py-3">ቀጣይ ቀጠሮ</th>
+                    <th className="px-4 py-3">ባለሙያ</th>
+                    <th className="px-4 py-3">ሁኔታ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map(({ row, insight }) => (
+                    <tr key={row.id} onClick={() => onOpen(row.id)} className="hover:bg-slate-50 cursor-pointer">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <Avatar name={row.name} className="w-8 h-8 print:hidden" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900">{row.name}</p>
+                            <p className="text-[11px] text-slate-500">{row.phone}{row.age && ` · ${row.age} ዓመት`}</p>
+                          </div>
+                        </div>
                       </td>
-                      <td className="p-3.5">
-                        {p.risk_notes ? (
-                          <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md font-medium text-[11px] inline-flex items-center gap-1">
-                            <AlertTriangle className="w-3 h-3 text-amber-500" />
-                            ጥንቃቄ
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 text-[11px]">መደበኛ</span>
-                        )}
+                      <td className="px-4 py-3 text-xs">
+                        {insight.hasDates ? <span className="font-bold text-slate-800">{insight.gaWeeks}+{insight.gaDays}</span> : <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {insight.nextVisit ? (
+                          <>
+                            <p className="font-semibold text-slate-800">ሳምንት {insight.nextVisit.week} · {relativeDayLabel(insight.nextVisit.date)}</p>
+                            <p className="text-[11px] text-slate-500">{formatDual(insight.nextVisit.date)}</p>
+                          </>
+                        ) : <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{row.clinicians.map(c => c.name).join(', ') || <Badge tone="warning">ያልተመደበ</Badge>}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                          {insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
+                          {row.is_active === false && <Badge>ታግዷል</Badge>}
+                          {!insight.needsFollowUp && !insight.isHighRisk && row.is_active !== false && <span className="text-[11px] text-slate-400">መደበኛ</span>}
+                        </div>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  // ── Clinicians View ──────────────────────────────────────────────────────
-  const renderCliniciansView = () => (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-bold text-sm text-gray-800 flex items-center gap-2">
-          <Stethoscope className="w-4 h-4 text-indigo-600" />
-          የጤና ባለሙያዎች ({filteredClinicians.length})
-        </h3>
-        <button
-          onClick={() => { setShowAddClinicianModal(true); setFormError(null); setFormSuccess(null); }}
-          className="text-xs font-bold text-white px-3 py-2 rounded-xl flex items-center gap-1.5 shadow-sm hover:brightness-110 transition-all"
-          style={{ backgroundColor: COLORS.primary }}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          ባለሙያ ጨምር
-        </button>
-      </div>
-
-      {filteredClinicians.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-8 text-center text-gray-400 text-xs">
-          ምንም የተመዘገበ ባለሙያ አልተገኘም።
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filteredClinicians.map((clinician) => {
-            const isExpanded = expandedClinicianId === clinician.id;
-            const clinicianPatients: any[] = clinician.patients || [];
-            return (
-              <div key={clinician.id} className="bg-white rounded-2xl border border-indigo-100 shadow-sm overflow-hidden">
-                <button
-                  onClick={() => setExpandedClinicianId(isExpanded ? null : clinician.id)}
-                  className="w-full p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-indigo-50/50 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: `${COLORS.primary}15`, color: COLORS.primary }}>
-                      <Stethoscope className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-gray-900 break-words">{clinician.name}</h4>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 mt-0.5">
-                        <span>{clinician.specialty}</span>
-                        <span>&bull;</span>
-                        <span>{clinician.facility_name}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-xs font-bold px-3 py-1 rounded-full" style={{ backgroundColor: `${COLORS.primary}10`, color: COLORS.primary }}>
-                      {clinicianPatients.length} ታካሚዎች
-                    </span>
-                    {isExpanded ? <ChevronDown className="w-4 h-4 text-gray-400" /> : <ChevronRight className="w-4 h-4 text-gray-400" />}
-                  </div>
-                </button>
-
-                {isExpanded && (
-                  <div className="p-4 bg-indigo-50/30 border-t border-indigo-100 space-y-2">
-                    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-                      የባለሙያው ታካሚዎች ({clinicianPatients.length})
-                    </p>
-                    {clinicianPatients.length === 0 ? (
-                      <p className="text-xs text-gray-400 italic py-2">ለዚህ ባለሙያ የተመደበ ታካሚ የለም።</p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {clinicianPatients.map((pat: any) => (
-                          <div key={pat.id} className="p-2.5 bg-white rounded-xl border border-indigo-100 text-xs flex items-center justify-between">
-                            <div>
-                              <span className="font-bold text-gray-900">{pat.name}</span>
-                              <span className="text-gray-500 block text-[11px]">{pat.phone}</span>
-                            </div>
-                            <span className="text-indigo-700 font-bold text-[11px] shrink-0">
-                              {pat.age ? `${pat.age} ዓመት` : 'ንቁ'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
       )}
     </div>
   );
+}
 
-  // ── Holidays View ────────────────────────────────────────────────────────
-  const renderHolidaysView = () => (
-    <div className="space-y-5">
-      <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-5 space-y-4">
-        <div>
-          <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-indigo-600" />
-            የበዓላት ቀን መመዝገቢያ
-          </h4>
-          <p className="text-xs text-gray-500 mt-1">በበዓል ቀናት የሚውሉ የANC ቀጠሮዎች በራስ-ሰር ወደ ቀጣዩ የስራ ቀን ይሸጋገራሉ።</p>
-        </div>
+// ── Clinicians ────────────────────────────────────────────────────────────────
+function CliniciansView({ clinicians, entries, onOpen, onRegister }: {
+  clinicians: AdminClinicianRow[];
+  entries: PatientEntry[];
+  onOpen: (id: number) => void;
+  onRegister: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [facility, setFacility] = useState('');
+  const inputCls = useInputClass();
+  const facilities = [...new Set(clinicians.map(c => c.facility_name).filter(Boolean))] as string[];
+  const followUpByClinician = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const e of entries) {
+      if (!e.insight.needsFollowUp) continue;
+      for (const c of e.row.clinicians) map.set(c.id, (map.get(c.id) || 0) + 1);
+    }
+    return map;
+  }, [entries]);
 
-        {holidayError && <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{holidayError}</div>}
-        {holidaySuccess && <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{holidaySuccess}</div>}
+  const list = clinicians
+    .filter(c => matchesSearch(search, c.name, c.phone, c.facility_name, c.specialty))
+    .filter(c => !facility || c.facility_name === facility);
 
-        <form onSubmit={handleSaveHoliday} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">የበዓሉ ስም *</label>
-            <input type="text" required value={holidayName} onChange={(e) => setHolidayName(e.target.value)}
-              placeholder="ለምሳሌ፡ ገና / ፋሲካ / ኢድ አልፈጥር"
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-          </div>
+  if (clinicians.length === 0) {
+    return <Card><EmptyState icon={Stethoscope} title="ገና ባለሙያ አልተመዘገበም" action={<Button icon={UserPlus} onClick={onRegister}>ባለሙያ መዝግብ</Button>} /></Card>;
+  }
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">የቀን መቁጠሪያ</label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
-              <button type="button" onClick={() => setHolidayCalendarType('ethiopian')}
-                className={cn('py-2 rounded-lg text-xs font-bold transition-all',
-                  holidayCalendarType === 'ethiopian' ? 'bg-white shadow-sm text-indigo-700' : 'text-gray-600')}>
-                የኢትዮጵያ (Ethiopian)
-              </button>
-              <button type="button" onClick={() => setHolidayCalendarType('gregorian')}
-                className={cn('py-2 rounded-lg text-xs font-bold transition-all',
-                  holidayCalendarType === 'gregorian' ? 'bg-white shadow-sm text-indigo-700' : 'text-gray-600')}>
-                የግሪጎሪያን (Gregorian)
-              </button>
-            </div>
-          </div>
-
-          {holidayCalendarType === 'ethiopian' ? (
-            <div>
-              <EthiopianDatePicker
-                label="ቀን (በኢትዮጵያ ቀን መቁጠሪያ)"
-                value={parseLocalYMD(holidayDateYMD).toISOString()}
-                onChange={(iso) => setHolidayDateYMD(formatLocalYMD(new Date(iso)))}
-              />
-              <p className="text-[11px] text-gray-500 mt-1">Gregorian: <span className="font-semibold text-gray-700">{holidayDateYMD}</span></p>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">ቀን (Gregorian Date)</label>
-              <input type="date" required value={holidayDateYMD} onChange={(e) => e.target.value && setHolidayDateYMD(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-              <p className="text-[11px] text-gray-500 mt-1">Ethiopian: <span className="font-semibold text-gray-700">{formatEC(parseLocalYMD(holidayDateYMD))}</span></p>
-            </div>
-          )}
-
-          <button type="submit" disabled={holidaySaving}
-            className="w-full py-3 text-white font-bold rounded-xl shadow-md text-sm flex items-center justify-center gap-2 hover:brightness-110 transition-all disabled:opacity-50 cursor-pointer"
-            style={{ backgroundColor: COLORS.primary }}>
-            <Plus className="w-4 h-4" />
-            {holidaySaving ? 'በመመዝገብ ላይ...' : 'በዓሉን መዝግብ'}
-          </button>
-        </form>
-      </div>
-
-      {/* Holiday List */}
-      <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-indigo-50">
-          <span className="font-bold text-sm text-gray-800">የተመዘገቡ በዓላት ({holidays.length})</span>
-        </div>
-        {holidays.length === 0 ? (
-          <div className="p-6 text-center text-xs text-gray-400">
-            እስካሁን ተጨማሪ በዓል አልተመዘገበም። (ቅዳሜ/እሁድ እና ቋሚ ብሔራዊ በዓላት በራስ-ሰር ተካተዋል)
-          </div>
-        ) : (
-          <div className="divide-y divide-gray-50">
-            {holidays.map((h) => {
-              const dateObj = parseLocalYMD(h.holiday_date);
-              return (
-                <div key={h.id || h.holiday_date} className="p-4 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-gray-900 break-words">{h.name}</span>
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: `${COLORS.primaryLight}`, color: COLORS.primary }}>
-                        {h.calendar_type === 'gregorian' ? 'GC' : 'EC'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-x-2">
-                      <span className="font-semibold" style={{ color: COLORS.primary }}>{formatEC(dateObj)} (EC)</span>
-                      <span>&bull;</span>
-                      <span>{h.holiday_date.slice(0, 10)} (GC)</span>
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => handleDeleteHoliday(h.id)}
-                    className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors shrink-0 cursor-pointer">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  // ── Main render ──────────────────────────────────────────────────────────
   return (
-    <div data-portal="admin" className="flex min-h-[calc(100vh-4rem)]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-56 bg-white border-r flex-col shrink-0" style={{ borderColor: COLORS.border }}>
-        <div className="p-4 border-b" style={{ borderColor: COLORS.border }}>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white text-sm font-bold" style={{ backgroundColor: COLORS.primary }}>
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold text-gray-900">አስተዳዳሪ ፖርታል</h1>
-              <p className="text-[10px] text-gray-500">System Admin</p>
-            </div>
-          </div>
-        </div>
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map(renderNavItem)}
-        </nav>
-        <div className="p-3 border-t" style={{ borderColor: COLORS.border }}>
-          <div className="flex items-center gap-2.5 px-3 py-2">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: COLORS.primary }}>
-              {currentUser.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-gray-900 truncate">{currentUser.name.split(' ')[0]}</p>
-              <p className="text-[10px] text-gray-500">አስተዳዳሪ</p>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      {/* Mobile Header */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-40 bg-white border-b px-4 py-3 flex items-center justify-between" style={{ borderColor: COLORS.border }}>
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: COLORS.primary }}>
-            <Shield className="w-4 h-4" />
-          </div>
-          <span className="font-bold text-sm text-gray-900">አስተዳዳሪ</span>
-        </div>
-        <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-gray-100">
-          {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
-      </div>
-
-      {/* Mobile Sidebar Overlay */}
-      {sidebarOpen && (
-        <div className="md:hidden fixed inset-0 z-30 bg-black/50" onClick={() => setSidebarOpen(false)}>
-          <div className="absolute left-0 top-0 bottom-0 w-64 bg-white p-4 space-y-1" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
-              <span className="font-bold text-sm">ምርጫዎች</span>
-              <button onClick={() => setSidebarOpen(false)}><X className="w-5 h-5" /></button>
-            </div>
-            {navItems.map(renderNavItem)}
-          </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <main className="flex-1 md:ml-0 pt-14 md:pt-0 p-4 md:p-6 max-w-5xl">
-        {loading ? (
-          <div className="text-center py-20 text-gray-400">መረጃዎችን በማምጣት ላይ...</div>
-        ) : (
-          <>
-            {view === 'overview' && renderOverview()}
-            {view === 'patients' && renderPatientsView()}
-            {view === 'clinicians' && renderCliniciansView()}
-            {view === 'holidays' && renderHolidaysView()}
-          </>
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በተቋም ፈልግ..." /></div>
+        {facilities.length > 1 && (
+          <select className={cn(inputCls, 'sm:w-56')} value={facility} onChange={(e) => setFacility(e.target.value)} aria-label="Filter by facility">
+            <option value="">ሁሉም ተቋማት</option>
+            {facilities.map(f => <option key={f} value={f}>{f}</option>)}
+          </select>
         )}
-      </main>
-
-      {/* Add Clinician Modal */}
-      {typeof document !== 'undefined' && createPortal(
-        <AnimatePresence>
-          {showAddClinicianModal && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-white rounded-3xl shadow-2xl max-w-md w-full max-h-[90dvh] overflow-hidden flex flex-col"
-              >
-                <div className="px-5 py-4 border-b border-indigo-100 flex items-center justify-between shrink-0">
-                  <h3 className="font-bold text-sm flex items-center gap-2" style={{ color: COLORS.primaryDark }}>
-                    <Stethoscope className="w-5 h-5" />
-                    አዲስ የጤና ባለሙያ መዝግብ
-                  </h3>
-                  <button type="button" onClick={() => setShowAddClinicianModal(false)} className="p-1.5 rounded-lg hover:bg-gray-100">
-                    <X className="w-5 h-5 text-gray-500" />
-                  </button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {list.map(c => {
+          const fu = followUpByClinician.get(c.id) || 0;
+          return (
+            <button key={c.id} type="button" onClick={() => onOpen(c.id)} className="text-left">
+              <Card className={cn('p-4 h-full hover:shadow-md hover:border-slate-300 transition-all', c.is_active === false && 'opacity-60')}>
+                <div className="flex items-start gap-3">
+                  <Avatar name={c.name} className="w-11 h-11" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-900 truncate">{c.name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{c.specialty || '—'}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{c.facility_name || '—'}</p>
+                  </div>
+                  {c.is_active === false && <Badge>ታግዷል</Badge>}
                 </div>
-                <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
-                  {formError && <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{formError}</div>}
-                  {formSuccess && <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{formSuccess}</div>}
-
-                  <form onSubmit={handleCreateClinician} className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">ሙሉ ስም *</label>
-                      <input type="text" required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="ለምሳሌ፡ ዶ/ር ቴዎድሮስ"
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">ስልክ ቁጥር *</label>
-                      <input type="tel" required value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="09..."
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">የይለፍ ቃል *</label>
-                      <input type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••"
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">የሙያ ዘርፍ</label>
-                      <input type="text" value={newSpecialty} onChange={(e) => setNewSpecialty(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">የጤና ተቋም</label>
-                      <input type="text" value={newFacility} onChange={(e) => setNewFacility(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
-                    </div>
-                    <button type="submit" className="w-full py-3 text-white font-bold rounded-xl shadow-md text-sm cursor-pointer hover:brightness-110 transition-all mt-2"
-                      style={{ backgroundColor: COLORS.primary }}>
-                      ባለሙያውን ፍጠር
-                    </button>
-                  </form>
+                <div className="grid grid-cols-2 gap-2 mt-3">
+                  <div className="p-2.5 rounded-xl bg-slate-50 text-center">
+                    <p className="text-lg font-extrabold text-slate-900 tabular-nums">{c.patient_count}</p>
+                    <p className="text-[10px] text-slate-500">ታካሚዎች</p>
+                  </div>
+                  <div className={cn('p-2.5 rounded-xl text-center', fu ? 'bg-red-50' : 'bg-slate-50')}>
+                    <p className={cn('text-lg font-extrabold tabular-nums', fu ? 'text-red-600' : 'text-slate-900')}>{fu}</p>
+                    <p className="text-[10px] text-slate-500">ክትትል ያስፈልጋል</p>
+                  </div>
                 </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+              </Card>
+            </button>
+          );
+        })}
+      </div>
+      {list.length === 0 && <Card><EmptyState icon={Stethoscope} title="ምንም ባለሙያ አልተገኘም" /></Card>}
     </div>
   );
-};
+}
+
+function ClinicianSheet({ clinician, entries, onClose, onOpenPatient, onChanged }: {
+  clinician: AdminClinicianRow | null;
+  entries: PatientEntry[];
+  onClose: () => void;
+  onOpenPatient: (id: number) => void;
+  onChanged: () => void;
+}) {
+  const patients = clinician ? entries.filter(e => e.row.clinicians.some(c => c.id === clinician.id)) : [];
+  return (
+    <Sheet
+      open={clinician !== null}
+      onClose={onClose}
+      title={clinician?.name || ''}
+      subtitle={clinician ? `${clinician.specialty || ''} · ${clinician.facility_name || ''}` : undefined}
+    >
+      {clinician && (
+        <div className="space-y-4">
+          <Card className="p-4 space-y-3">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div><p className="text-slate-500">ስልክ</p><p className="font-semibold text-slate-800">{clinician.phone}</p></div>
+              <div><p className="text-slate-500">መለያ ቁጥር</p><p className="font-semibold text-slate-800">{clinician.id_number || '—'}</p></div>
+              <div><p className="text-slate-500">የተመዘገበበት</p><p className="font-semibold text-slate-800">{clinician.created_at ? formatDual(new Date(clinician.created_at)) : '—'}</p></div>
+              <div><p className="text-slate-500">ታካሚዎች</p><p className="font-semibold text-slate-800">{clinician.patient_count}</p></div>
+            </div>
+            <a href={`tel:${clinician.phone}`} className="flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold">
+              <Phone className="w-4 h-4" /> ደውል
+            </a>
+          </Card>
+          <Card>
+            <CardHeader icon={Users} title={`ታካሚዎች (${patients.length})`} />
+            {patients.length === 0 ? (
+              <EmptyState icon={Users} title="የተመደበ ታካሚ የለም" hint="በ«ምዝገባ → መመደብ» ታካሚዎችን ይመድቡ።" />
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {patients.map(e => (
+                  <li key={e.row.id}>
+                    <button type="button" onClick={() => onOpenPatient(e.row.id)} className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50">
+                      <Avatar name={e.row.name} className="w-8 h-8" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
+                        <p className="text-[11px] text-slate-500">{e.insight.hasDates ? `${e.insight.gaWeeks} ሳምንት` : 'ቀን ያልተመዘገበ'}</p>
+                      </div>
+                      {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                      <ChevronRight className="w-4 h-4 text-slate-300" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <AccountCard userId={clinician.id} name={clinician.name} phone={clinician.phone} isActive={clinician.is_active !== false} onChanged={onChanged} />
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+function SettingsView({ currentUser, admins, holidays, onHolidaysChange, onUserUpdated, onChanged, onAddAdmin }: {
+  currentUser: User;
+  admins: AdminAccountRow[];
+  holidays: CustomHoliday[];
+  onHolidaysChange: (h: CustomHoliday[]) => void;
+  onUserUpdated: (u: User) => void;
+  onChanged: () => void;
+  onAddAdmin: () => void;
+}) {
+  const [section, setSection] = useState<'holidays' | 'admins' | 'account' | 'system'>('holidays');
+  return (
+    <div className="space-y-4">
+      <Segmented
+        value={section}
+        onChange={setSection}
+        className="max-w-2xl"
+        options={[
+          { value: 'holidays', label: 'በዓላት', icon: CalendarDays },
+          { value: 'admins', label: 'አስተዳዳሪዎች', icon: Shield },
+          { value: 'account', label: 'የእኔ አካውንት', icon: UserCog },
+          { value: 'system', label: 'ሲስተም', icon: Settings2 }
+        ]}
+      />
+      {section === 'holidays' && <HolidaySettings holidays={holidays} onHolidaysChange={onHolidaysChange} editable />}
+      {section === 'admins' && <AdminsList currentUser={currentUser} admins={admins} onChanged={onChanged} onAdd={onAddAdmin} />}
+      {section === 'account' && <AccountSettings user={currentUser} onUserUpdated={onUserUpdated} />}
+      {section === 'system' && <div className="max-w-2xl"><SystemStatusCard /></div>}
+    </div>
+  );
+}
+
+function AdminsList({ currentUser, admins, onChanged, onAdd }: {
+  currentUser: User; admins: AdminAccountRow[]; onChanged: () => void; onAdd: () => void;
+}) {
+  const [openId, setOpenId] = useState<number | null>(null);
+  const open = admins.find(a => a.id === openId) || null;
+  return (
+    <div className="max-w-2xl space-y-3">
+      <SectionTitle action={<Button size="sm" icon={UserPlus} onClick={onAdd}>አስተዳዳሪ ጨምር</Button>}>
+        የሲስተም አስተዳዳሪዎች ({admins.length})
+      </SectionTitle>
+      <Card>
+        <ul className="divide-y divide-slate-100">
+          {admins.map(a => (
+            <li key={a.id} className="px-4 py-3 flex items-center gap-3">
+              <Avatar name={a.name} className="w-9 h-9" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900 truncate">{a.name} {a.id === currentUser.id && <span className="text-[11px] text-slate-400">(እርስዎ)</span>}</p>
+                <p className="text-[11px] text-slate-500">{a.phone}</p>
+              </div>
+              {a.is_active === false && <Badge>ታግዷል</Badge>}
+              {a.id !== currentUser.id && <Button variant="ghost" size="sm" onClick={() => setOpenId(a.id)}>አስተዳድር</Button>}
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <Sheet open={open !== null} onClose={() => setOpenId(null)} title={open?.name || ''} subtitle={open?.phone}>
+        {open && <AccountCard userId={open.id} name={open.name} phone={open.phone} isActive={open.is_active !== false} onChanged={onChanged} />}
+      </Sheet>
+    </div>
+  );
+}

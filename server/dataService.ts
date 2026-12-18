@@ -1,5 +1,30 @@
 import { pool, isConnectedToPostgres, memoryStore } from './db.js';
 
+// Per-patient list of recorded ANC visit statuses, embedded in patient lists so
+// staff dashboards can build follow-up lists without one request per patient.
+const APPOINTMENT_SUMMARY_SQL = `(
+  SELECT COALESCE(json_agg(json_build_object(
+    'id', a.id, 'week', a.week, 'status', a.status,
+    'missed_reason', a.missed_reason, 'appointment_date', a.appointment_date,
+    'marked_at', a.marked_at
+  ) ORDER BY a.week), '[]'::json)
+  FROM appointments a WHERE a.patient_id = u.id
+)`;
+
+function memoryAppointmentSummary(patientId: number) {
+  return memoryStore.appointments
+    .filter(a => a.patient_id === patientId)
+    .sort((a, b) => a.week - b.week)
+    .map(a => ({
+      id: a.id,
+      week: a.week,
+      status: a.status,
+      missed_reason: a.missed_reason,
+      appointment_date: a.appointment_date,
+      marked_at: a.marked_at
+    }));
+}
+
 // Helper to query either PostgreSQL or fallback store
 export const dataService = {
   // --- USERS ---
@@ -59,6 +84,7 @@ export const dataService = {
       age: userData.age || null,
       specialty: userData.specialty || null,
       facility_name: userData.facility_name || null,
+      is_active: true,
       created_at: new Date()
     };
     memoryStore.users.push(user);
@@ -169,8 +195,10 @@ export const dataService = {
       const res = await pool.query(`
         SELECT u.id, u.name, u.phone, u.age, u.id_number,
                p.lnmp, p.ga_weeks, p.ga_days, p.ga_known_date, p.calculation_method,
-               p.blood_type, p.rh_factor, p.risk_notes,
-               cp.assigned_at, cp.notes as assignment_notes
+               p.blood_type, p.rh_factor, p.risk_notes, p.emergency_contact,
+               u.is_active,
+               cp.assigned_at, cp.notes as assignment_notes,
+               ${APPOINTMENT_SUMMARY_SQL} as appointments
         FROM clinician_patients cp
         JOIN users u ON u.id = cp.patient_id
         LEFT JOIN patient_profiles p ON p.user_id = u.id
@@ -198,8 +226,11 @@ export const dataService = {
         blood_type: p?.blood_type,
         rh_factor: p?.rh_factor,
         risk_notes: p?.risk_notes,
+        emergency_contact: p?.emergency_contact,
+        is_active: u?.is_active !== false,
         assigned_at: cp.assigned_at,
-        assignment_notes: cp.notes
+        assignment_notes: cp.notes,
+        appointments: memoryAppointmentSummary(cp.patient_id)
       };
     });
   },
@@ -382,13 +413,119 @@ export const dataService = {
     return reminder;
   },
 
+  async getRemindersSentBy(clinicianId: number) {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT r.*, u.name as patient_name, u.phone as patient_phone
+        FROM reminders r
+        JOIN users u ON u.id = r.patient_id
+        WHERE r.clinician_id = $1
+        ORDER BY r.created_at DESC
+        LIMIT 500
+      `, [clinicianId]);
+      return res.rows;
+    }
+    return memoryStore.reminders
+      .filter(r => r.clinician_id === clinicianId)
+      .map(r => {
+        const patient = memoryStore.users.find(u => u.id === r.patient_id);
+        return { ...r, patient_name: patient?.name, patient_phone: patient?.phone };
+      })
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  },
+
+  // --- ACCOUNT MANAGEMENT ---
+  async isPatientAssignedTo(clinicianId: number, patientId: number): Promise<boolean> {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(
+        'SELECT 1 FROM clinician_patients WHERE clinician_id = $1 AND patient_id = $2 LIMIT 1',
+        [clinicianId, patientId]
+      );
+      return res.rows.length > 0;
+    }
+    return memoryStore.clinician_patients.some(cp => cp.clinician_id === clinicianId && cp.patient_id === patientId);
+  },
+
+  async unassignPatient(clinicianId: number, patientId: number) {
+    if (isConnectedToPostgres) {
+      await pool.query('DELETE FROM clinician_patients WHERE clinician_id = $1 AND patient_id = $2', [clinicianId, patientId]);
+      return;
+    }
+    memoryStore.clinician_patients = memoryStore.clinician_patients.filter(
+      cp => !(cp.clinician_id === clinicianId && cp.patient_id === patientId)
+    );
+  },
+
+  async unassignPatientFromAll(patientId: number) {
+    if (isConnectedToPostgres) {
+      await pool.query('DELETE FROM clinician_patients WHERE patient_id = $1', [patientId]);
+      return;
+    }
+    memoryStore.clinician_patients = memoryStore.clinician_patients.filter(cp => cp.patient_id !== patientId);
+  },
+
+  async setUserActive(userId: number, isActive: boolean) {
+    if (isConnectedToPostgres) {
+      await pool.query('UPDATE users SET is_active = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1', [userId, isActive]);
+      return;
+    }
+    const user = memoryStore.users.find(u => u.id === userId);
+    if (user) user.is_active = isActive;
+  },
+
+  async updatePasswordHash(userId: number, passwordHash: string) {
+    if (isConnectedToPostgres) {
+      await pool.query('UPDATE users SET password_hash = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1', [userId, passwordHash]);
+      return;
+    }
+    const user = memoryStore.users.find(u => u.id === userId);
+    if (user) user.password_hash = passwordHash;
+  },
+
+  async updateStaffProfile(userId: number, data: { name?: string; specialty?: string; facility_name?: string; id_number?: string }) {
+    if (isConnectedToPostgres) {
+      await pool.query(`
+        UPDATE users
+        SET name = COALESCE($2, name),
+            specialty = COALESCE($3, specialty),
+            facility_name = COALESCE($4, facility_name),
+            id_number = COALESCE($5, id_number),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [userId, data.name || null, data.specialty || null, data.facility_name || null, data.id_number || null]);
+      return;
+    }
+    const user = memoryStore.users.find(u => u.id === userId);
+    if (user) {
+      if (data.name) user.name = data.name;
+      if (data.specialty) user.specialty = data.specialty;
+      if (data.facility_name) user.facility_name = data.facility_name;
+      if (data.id_number) user.id_number = data.id_number;
+    }
+  },
+
+  async getAllAdmins() {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT id, name, phone, id_number, created_at, is_active
+        FROM users WHERE role = 'admin'
+        ORDER BY name ASC
+      `);
+      return res.rows;
+    }
+    return memoryStore.users
+      .filter(u => u.role === 'admin')
+      .map(u => ({ id: u.id, name: u.name, phone: u.phone, id_number: u.id_number, created_at: u.created_at, is_active: u.is_active !== false }));
+  },
+
   // --- ADMIN QUERIES ---
   async getAllPatients() {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
-        SELECT u.id, u.name, u.phone, u.age, u.id_number, u.created_at,
+        SELECT u.id, u.name, u.phone, u.age, u.id_number, u.created_at, u.is_active,
                p.lnmp, p.ga_weeks, p.ga_days, p.ga_known_date, p.calculation_method,
-               p.blood_type, p.rh_factor, p.risk_notes,
+               p.blood_type, p.rh_factor, p.risk_notes, p.emergency_contact,
+               ${APPOINTMENT_SUMMARY_SQL} as appointments,
                COALESCE(json_agg(
                  json_build_object('id', c.id, 'name', c.name, 'facility', c.facility_name)
                ) FILTER (WHERE c.id IS NOT NULL), '[]') as clinicians
@@ -418,6 +555,7 @@ export const dataService = {
         age: u.age,
         id_number: u.id_number,
         created_at: u.created_at,
+        is_active: u.is_active !== false,
         lnmp: p?.lnmp,
         ga_weeks: p?.ga_weeks,
         ga_days: p?.ga_days,
@@ -426,6 +564,8 @@ export const dataService = {
         blood_type: p?.blood_type,
         rh_factor: p?.rh_factor,
         risk_notes: p?.risk_notes,
+        emergency_contact: p?.emergency_contact,
+        appointments: memoryAppointmentSummary(u.id),
         clinicians
       };
     });
@@ -434,8 +574,8 @@ export const dataService = {
   async getAllCliniciansWithPatients() {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
-        SELECT c.id, c.name, c.phone, c.specialty, c.facility_name, c.created_at,
-               COUNT(cp.patient_id) as patient_count,
+        SELECT c.id, c.name, c.phone, c.id_number, c.specialty, c.facility_name, c.created_at, c.is_active,
+               COUNT(cp.patient_id)::int as patient_count,
                COALESCE(json_agg(
                  json_build_object(
                    'id', p.id,
@@ -465,6 +605,8 @@ export const dataService = {
         id: c.id,
         name: c.name,
         phone: c.phone,
+        id_number: c.id_number,
+        is_active: c.is_active !== false,
         specialty: c.specialty,
         facility_name: c.facility_name,
         created_at: c.created_at,
@@ -480,12 +622,19 @@ export const dataService = {
       const totalClinicians = await pool.query("SELECT COUNT(*) FROM users WHERE role = 'clinician'");
       const missedAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'missed'");
       const scheduledAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'scheduled'");
+      const completedAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'completed'");
+      const unassignedPatients = await pool.query(`
+        SELECT COUNT(*) FROM users u
+        WHERE u.role = 'patient' AND NOT EXISTS (SELECT 1 FROM clinician_patients cp WHERE cp.patient_id = u.id)
+      `);
 
       return {
         totalPatients: parseInt(totalPatients.rows[0].count, 10),
         totalClinicians: parseInt(totalClinicians.rows[0].count, 10),
         missedAppointments: parseInt(missedAppointments.rows[0].count, 10),
-        scheduledAppointments: parseInt(scheduledAppointments.rows[0].count, 10)
+        scheduledAppointments: parseInt(scheduledAppointments.rows[0].count, 10),
+        completedAppointments: parseInt(completedAppointments.rows[0].count, 10),
+        unassignedPatients: parseInt(unassignedPatients.rows[0].count, 10)
       };
     }
 
@@ -493,7 +642,11 @@ export const dataService = {
       totalPatients: memoryStore.users.filter(u => u.role === 'patient').length,
       totalClinicians: memoryStore.users.filter(u => u.role === 'clinician').length,
       missedAppointments: memoryStore.appointments.filter(a => a.status === 'missed').length,
-      scheduledAppointments: memoryStore.appointments.filter(a => a.status === 'scheduled').length
+      scheduledAppointments: memoryStore.appointments.filter(a => a.status === 'scheduled').length,
+      completedAppointments: memoryStore.appointments.filter(a => a.status === 'completed').length,
+      unassignedPatients: memoryStore.users.filter(
+        u => u.role === 'patient' && !memoryStore.clinician_patients.some(cp => cp.patient_id === u.id)
+      ).length
     };
   },
 

@@ -1,970 +1,890 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Users,
-  UserPlus,
-  Search,
-  Calendar,
-  Bell,
-  AlertTriangle,
-  CheckCircle2,
-  X,
-  ChevronRight,
-  ChevronDown,
-  Phone,
-  Edit3,
-  Save,
-  Send,
-  ShieldAlert,
-  Activity,
-  FileText,
-  Plus,
-  Trash2,
-  Stethoscope,
-  Clock,
-  ClipboardList,
-  Building2,
-  Menu,
+  AlertTriangle, Baby, CalendarCheck2, CalendarClock, CalendarDays, CheckCircle2, ChevronRight, Download, HeartPulse,
+  Link2, Mail, MessageSquare, Phone, Send, Sun, UserCog, UserPlus, Users
 } from 'lucide-react';
+import { startOfDay } from 'date-fns';
 import { api } from '../api';
-import { User, ClinicianPatientSummary, AppointmentRecord, ReminderRecord } from '../types';
-import { EthiopianDatePicker } from './EthiopianDatePicker';
-import { formatEC } from '../lib/ethiopian-calendar';
+import type { ClinicianPatientSummary, CustomHoliday, SentReminder, User } from '../types';
+import { formatEC, getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
+import {
+  MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, PatientInsight, VisitInfo, WEEKDAYS_AM, daysUntil, formatDual,
+  getPatientInsight, matchesSearch, relativeDayLabel
+} from '../lib/staff';
+import { downloadCsv, dateStamp } from '../lib/export';
 import { cn } from '../lib/utils';
+import { StaffRoot, StaffShell, StaffTab } from './staff/StaffShell';
+import {
+  Alert, Avatar, Badge, Button, Card, CardHeader, EmptyState, Field, FilterChips, LoadingBlock, SearchInput,
+  Segmented, Sheet, StatCard, useInputClass, useStaffTheme, useToast
+} from './staff/ui';
+import { PatientForm } from './staff/PatientForm';
+import { PatientDetail } from './staff/PatientDetail';
+import { HolidaySettings } from './staff/HolidaySettings';
+import { AccountSettings } from './staff/AccountSettings';
+import { VisitActions, VisitStateBadge } from './staff/visits';
 
-// ── Theme constants ──────────────────────────────────────────────────────────
-const COLORS = {
-  primary: '#059669',
-  primaryDark: '#047857',
-  primaryLight: '#D1FAE5',
-  accent: '#0D9488',
-  bg: '#F0FDF4',
-  card: '#FFFFFF',
-  text: '#1E293B',
-  muted: '#64748B',
-  border: '#A7F3D0',
-  danger: '#EF4444',
-  warning: '#F59E0B',
-  success: '#10B981',
-};
-
-// ── Type for sidebar nav ─────────────────────────────────────────────────────
-type ClinicianView = 'patients' | 'appointments' | 'reminders' | 'schedule';
+type ClinicianTab = 'today' | 'patients' | 'appointments' | 'messages';
+type View = ClinicianTab | 'settings';
+type PatientFilter = 'all' | 'followup' | 'risk' | 'week' | 'term' | 'nodates';
 
 interface ClinicianDashboardProps {
   currentUser: User;
+  onLogout: () => void;
+  onUserUpdated: (u: User) => void;
 }
 
-export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentUser }) => {
-  const [view, setView] = useState<ClinicianView>('patients');
+interface Entry {
+  row: ClinicianPatientSummary;
+  insight: PatientInsight;
+}
+
+export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = (props) => (
+  <StaffRoot role="clinician">
+    <ClinicianPortal {...props} />
+  </StaffRoot>
+);
+
+function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDashboardProps) {
+  const [view, setView] = useState<View>('today');
   const [patients, setPatients] = useState<ClinicianPatientSummary[]>([]);
+  const [sent, setSent] = useState<SentReminder[]>([]);
+  const [holidays, setHolidays] = useState<CustomHoliday[]>(() => getCustomHolidays());
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [openPatientId, setOpenPatientId] = useState<number | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [patientFilter, setPatientFilter] = useState<PatientFilter>('all');
+  const [messageAudience, setMessageAudience] = useState<{ ids: number[]; template?: string } | null>(null);
 
-  // Modals
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addMode, setAddMode] = useState<'credentials' | 'new'>('credentials');
-  const [selectedPatientId, setSelectedPatientId] = useState<number | null>(null);
-  const [patientDetails, setPatientDetails] = useState<{
-    patient: any;
-    appointments: AppointmentRecord[];
-    reminders: ReminderRecord[];
-  } | null>(null);
-  const [loadingDetails, setLoadingDetails] = useState(false);
-
-  // Forms state
-  const [credPhone, setCredPhone] = useState('');
-  const [credPassword, setCredPassword] = useState('');
-  const [credNotes, setCredNotes] = useState('');
-  const [addError, setAddError] = useState<string | null>(null);
-  const [addSuccess, setAddSuccess] = useState<string | null>(null);
-
-  // New patient registration form
-  const [newName, setNewName] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newAge, setNewAge] = useState('');
-  const [newIdNumber, setNewIdNumber] = useState('');
-  const [newLnmp, setNewLnmp] = useState<string>(new Date().toISOString());
-  const [newBloodType, setNewBloodType] = useState('O+');
-  const [newRhFactor, setNewRhFactor] = useState('+');
-  const [newRiskNotes, setNewRiskNotes] = useState('');
-
-  // Reminder form
-  const [reminderTitle, setReminderTitle] = useState('የቀጠሮ ማሳሰቢያ');
-  const [reminderMessage, setReminderMessage] = useState('');
-  const [sendingReminder, setSendingReminder] = useState(false);
-
-  // Edit patient profile form
-  const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [editRiskNotes, setEditRiskNotes] = useState('');
-  const [editBloodType, setEditBloodType] = useState('');
-  const [editRhFactor, setEditRhFactor] = useState('');
-
-  // Missed appointment modal
-  const [missedApptModal, setMissedApptModal] = useState<{
-    show: boolean;
-    week: number;
-    appointmentId?: number;
-    description: string;
-    appointmentDate: string;
-  } | null>(null);
-  const [missedReason, setMissedReason] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  // ── Loaders ──────────────────────────────────────────────────────────────
-  const loadPatients = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (initial = false) => {
+    initial ? setLoading(true) : setRefreshing(true);
+    setLoadError(null);
     try {
-      const res = await api.getClinicianPatients();
-      setPatients(res.patients || []);
+      const [p, r, h] = await Promise.all([
+        api.getClinicianPatients(),
+        api.getSentReminders().catch(() => ({ reminders: [] as SentReminder[] })),
+        api.getHolidays().catch(() => ({ holidays: getCustomHolidays() }))
+      ]);
+      setPatients(p.patients || []);
+      setSent(r.reminders || []);
+      setCustomHolidays(h.holidays || []);
+      setHolidays(h.holidays || []);
     } catch (err: any) {
-      console.error('Failed to load patients', err);
+      setLoadError(err.message || 'መረጃዎችን ማምጣት አልተቻለም');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadPatients();
-  }, [loadPatients]);
+  useEffect(() => { load(true); }, [load]);
 
-  const handleOpenPatient = async (id: number) => {
-    setSelectedPatientId(id);
-    setLoadingDetails(true);
-    setIsEditingProfile(false);
-    setView('appointments');
-    try {
-      const data = await api.getPatientDetails(id);
-      setPatientDetails(data);
-      setEditRiskNotes(data.patient?.risk_notes || '');
-      setEditBloodType(data.patient?.blood_type || '');
-      setEditRhFactor(data.patient?.rh_factor || '');
-    } catch (err: any) {
-      console.error('Failed to get patient details', err);
-    } finally {
-      setLoadingDetails(false);
-    }
-  };
-
-  const closePatientDetail = () => {
-    setSelectedPatientId(null);
-    setPatientDetails(null);
-    setView('patients');
-  };
-
-  // ── Actions ──────────────────────────────────────────────────────────────
-  const handleAddByCredentials = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddError(null);
-    setAddSuccess(null);
-    try {
-      const res = await api.addPatientByCredentials(credPhone, credPassword, credNotes);
-      setAddSuccess(res.message);
-      setCredPhone('');
-      setCredPassword('');
-      setCredNotes('');
-      await loadPatients();
-      setTimeout(() => setShowAddModal(false), 1500);
-    } catch (err: any) {
-      setAddError(err.message || 'ታካሚውን ማገናኘት አልተቻለም');
-    }
-  };
-
-  const handleRegisterNewPatient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddError(null);
-    setAddSuccess(null);
-    try {
-      const res = await api.registerNewPatient({
-        name: newName,
-        phone: newPhone,
-        age: newAge,
-        id_number: newIdNumber,
-        lnmp: newLnmp,
-        blood_type: newBloodType,
-        rh_factor: newRhFactor,
-        risk_notes: newRiskNotes
-      });
-      setAddSuccess('አዲስ ታካሚ በተሳካ ሁኔታ ተመዝግቧል');
-      setNewName('');
-      setNewPhone('');
-      setNewAge('');
-      setNewIdNumber('');
-      setNewRiskNotes('');
-      await loadPatients();
-      setTimeout(() => setShowAddModal(false), 1500);
-    } catch (err: any) {
-      setAddError(err.message || 'ታካሚውን መመዝገብ አልተቻለም');
-    }
-  };
-
-  const handleSaveProfileChanges = async () => {
-    if (!selectedPatientId) return;
-    try {
-      await api.updatePatientProfile(selectedPatientId, {
-        blood_type: editBloodType,
-        rh_factor: editRhFactor,
-        risk_notes: editRiskNotes
-      });
-      setIsEditingProfile(false);
-      await handleOpenPatient(selectedPatientId);
-      await loadPatients();
-    } catch (err: any) {
-      alert(err.message || 'መረጃውን ማዘመን አልተቻለም');
-    }
-  };
-
-  const handleSendReminder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPatientId || !reminderMessage.trim()) return;
-    setSendingReminder(true);
-    try {
-      await api.sendReminder(selectedPatientId, {
-        title: reminderTitle,
-        message: reminderMessage,
-        reminder_type: 'appointment'
-      });
-      setReminderMessage('');
-      await handleOpenPatient(selectedPatientId);
-    } catch (err: any) {
-      alert(err.message || 'ማሳሰቢያ መላክ አልተቻለም');
-    } finally {
-      setSendingReminder(false);
-    }
-  };
-
-  const handleMarkAppointmentStatus = async (status: 'completed' | 'missed' | 'scheduled') => {
-    if (!missedApptModal || !selectedPatientId) return;
-    try {
-      await api.updateAppointmentStatus(selectedPatientId, {
-        appointmentId: missedApptModal.appointmentId,
-        week: missedApptModal.week,
-        appointmentDate: missedApptModal.appointmentDate,
-        description: missedApptModal.description,
-        status,
-        missedReason: status === 'missed' ? missedReason : undefined
-      });
-      setMissedApptModal(null);
-      setMissedReason('');
-      await handleOpenPatient(selectedPatientId);
-    } catch (err: any) {
-      alert(err.message || 'የቀጠሮ ሁኔታ መቀየር አልተቻለም');
-    }
-  };
-
-  const filteredPatients = patients.filter(p =>
-    p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.phone.includes(searchTerm) ||
-    (p.id_number && p.id_number.toLowerCase().includes(searchTerm.toLowerCase()))
+  const entries: Entry[] = useMemo(
+    () => patients.map(row => ({ row, insight: getPatientInsight(row) })),
+    [patients, holidays]
   );
 
-  // ── Stats ────────────────────────────────────────────────────────────────
-  const highRiskCount = patients.filter(p => !!p.risk_notes).length;
-  const totalPatients = patients.length;
+  const counts = useMemo(() => {
+    const active = entries.filter(e => e.insight.isActive);
+    return {
+      active: active.length,
+      today: entries.filter(e => e.insight.visits.some(v => v.state === 'today')).length,
+      week: entries.filter(e => e.insight.nextVisit && daysUntil(e.insight.nextVisit.date) <= 7).length,
+      followup: entries.filter(e => e.insight.needsFollowUp).length,
+      risk: active.filter(e => e.insight.isHighRisk).length,
+      term: active.filter(e => e.insight.gaWeeks >= 36).length,
+      nodates: entries.filter(e => !e.insight.hasDates).length
+    };
+  }, [entries]);
 
-  // ── Sidebar Nav ──────────────────────────────────────────────────────────
-  const navItems: { id: ClinicianView; label: string; icon: any; badge?: number }[] = [
-    { id: 'patients', label: 'ታካሚዎች', icon: Users, badge: totalPatients },
-    { id: 'appointments', label: 'ቀጠሮዎች', icon: Calendar },
-    { id: 'reminders', label: 'መልዕክቶች', icon: Bell },
-    { id: 'schedule', label: 'አቅጣጫ', icon: ClipboardList },
+  const tabs: StaffTab<ClinicianTab>[] = [
+    { id: 'today', label: 'ዛሬ', icon: Sun, badge: counts.today },
+    { id: 'patients', label: 'ታካሚዎች', icon: Users },
+    { id: 'appointments', label: 'ቀጠሮዎች', icon: CalendarDays, badge: counts.followup },
+    { id: 'messages', label: 'መልዕክቶች', icon: MessageSquare }
   ];
 
-  const renderNavItem = (item: typeof navItems[0]) => (
-    <button
-      key={item.id}
-      onClick={() => { setView(item.id); setSidebarOpen(false); }}
-      className={cn(
-        'sidebar-item w-full',
-        view === item.id
-          ? 'active text-white shadow-md'
-          : 'text-gray-700 hover:bg-emerald-50'
-      )}
-      style={view === item.id ? { backgroundColor: COLORS.primary } : {}}
-    >
-      <item.icon className="w-5 h-5 shrink-0" />
-      <span className="font-semibold text-sm">{item.label}</span>
-      {item.badge !== undefined && view !== item.id && (
-        <span className="ml-auto text-[10px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
-          {item.badge}
-        </span>
-      )}
-    </button>
-  );
+  const titles: Record<View, [string, string]> = {
+    today: ['ዛሬ', formatDual(new Date(), true)],
+    patients: ['የእኔ ታካሚዎች', `${patients.length} እናቶች · ${currentUser.facility_name || ''}`],
+    appointments: ['ቀጠሮዎች', 'የሚመጡ፣ ያመለጡ እና የተጠናቀቁ ጉብኝቶች'],
+    messages: ['መልዕክቶች', 'ለታካሚዎች ማሳሰቢያ ይላኩ'],
+    settings: ['ቅንብሮች', 'የእኔ አካውንት እና በዓላት']
+  };
 
-  // ── Patients View ────────────────────────────────────────────────────────
-  const renderPatientsView = () => (
+  const exportPatients = () => downloadCsv<Entry>(`my-patients-${dateStamp()}.csv`, entries, [
+    { header: 'Name', value: e => e.row.name },
+    { header: 'Phone', value: e => e.row.phone },
+    { header: 'MRN', value: e => e.row.id_number },
+    { header: 'Age', value: e => e.row.age },
+    { header: 'GA (weeks)', value: e => (e.insight.hasDates ? `${e.insight.gaWeeks}+${e.insight.gaDays}` : '') },
+    { header: 'EDD (GC)', value: e => (e.insight.edd ? dateStamp(e.insight.edd) : '') },
+    { header: 'Next visit (GC)', value: e => (e.insight.nextVisit ? dateStamp(e.insight.nextVisit.date) : '') },
+    { header: 'Next visit (EC)', value: e => (e.insight.nextVisit ? formatEC(e.insight.nextVisit.date) : '') },
+    { header: 'Missed visits', value: e => e.insight.missed.length },
+    { header: 'Risk notes', value: e => e.row.risk_notes },
+    { header: 'Emergency contact', value: e => e.row.emergency_contact }
+  ]);
+
+  const headerActions = view === 'patients' ? (
+    <>
+      <Button variant="secondary" size="sm" icon={Download} onClick={exportPatients}>CSV</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => setShowAdd(true)}>ታካሚ ጨምር</Button>
+    </>
+  ) : undefined;
+
+  const messagePatients = (ids: number[], template?: string) => {
+    setMessageAudience({ ids, template });
+    setView('messages');
+  };
+
+  return (
+    <StaffShell
+      role="clinician"
+      user={currentUser}
+      tabs={tabs}
+      active={view}
+      onNavigate={setView}
+      title={titles[view][0]}
+      subtitle={titles[view][1]}
+      actions={headerActions}
+      onRefresh={() => load()}
+      refreshing={refreshing}
+      onLogout={onLogout}
+    >
+      {loadError && <div className="mb-4"><Alert tone="danger">{loadError}</Alert></div>}
+      {loading ? (
+        <LoadingBlock />
+      ) : (
+        <>
+          {view === 'today' && (
+            <TodayView
+              user={currentUser}
+              entries={entries}
+              counts={counts}
+              onOpenPatient={setOpenPatientId}
+              onChanged={() => load()}
+              onAddPatient={() => setShowAdd(true)}
+              onGoto={setView}
+              onFilterPatients={(f) => { setPatientFilter(f); setView('patients'); }}
+              onMessage={messagePatients}
+            />
+          )}
+          {view === 'patients' && (
+            <PatientsView
+              entries={entries}
+              counts={counts}
+              filter={patientFilter}
+              onFilterChange={setPatientFilter}
+              onOpen={setOpenPatientId}
+              onAdd={() => setShowAdd(true)}
+            />
+          )}
+          {view === 'appointments' && <AppointmentsView entries={entries} onOpenPatient={setOpenPatientId} onChanged={() => load()} />}
+          {view === 'messages' && (
+            <MessagesView
+              entries={entries}
+              sent={sent}
+              preset={messageAudience}
+              onPresetUsed={() => setMessageAudience(null)}
+              onSent={() => load()}
+            />
+          )}
+          {view === 'settings' && (
+            <SettingsView user={currentUser} holidays={holidays} onHolidaysChange={setHolidays} onUserUpdated={onUserUpdated} />
+          )}
+        </>
+      )}
+
+      <PatientDetail patientId={openPatientId} onClose={() => setOpenPatientId(null)} onChanged={() => load()} role="clinician" />
+      <AddPatientSheet open={showAdd} onClose={() => setShowAdd(false)} onAdded={() => load()} />
+    </StaffShell>
+  );
+}
+
+// ── Today ─────────────────────────────────────────────────────────────────────
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'እንደምን አደሩ';
+  if (h < 18) return 'እንደምን ዋሉ';
+  return 'እንደምን አመሹ';
+}
+
+function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatient, onGoto, onFilterPatients, onMessage }: {
+  user: User;
+  entries: Entry[];
+  counts: { active: number; today: number; week: number; followup: number; risk: number };
+  onOpenPatient: (id: number) => void;
+  onChanged: () => void;
+  onAddPatient: () => void;
+  onGoto: (v: View) => void;
+  onFilterPatients: (f: PatientFilter) => void;
+  onMessage: (ids: number[], template?: string) => void;
+}) {
+  const theme = useStaffTheme();
+  const todays = entries.flatMap(e => e.insight.visits.filter(v => v.state === 'today').map(v => ({ entry: e, visit: v })));
+  const followUps = entries.filter(e => e.insight.needsFollowUp);
+  const highRisk = entries.filter(e => e.insight.isHighRisk && e.insight.isActive).slice(0, 5);
+  const firstName = user.name.split(' ').slice(0, 2).join(' ');
+
+  return (
     <div className="space-y-5">
-      {/* Header Banner */}
-      <div
-        className="relative overflow-hidden rounded-2xl p-5 sm:p-6 text-white"
-        style={{ background: `linear-gradient(135deg, ${COLORS.primaryDark}, ${COLORS.primary})` }}
-      >
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-emerald-200 text-[10px] font-bold uppercase tracking-widest">
-              የጤና ባለሙያ ፖርታል
-            </p>
-            <h2 className="text-lg sm:text-xl font-bold mt-1 break-words">{currentUser.name}</h2>
-            <p className="text-xs text-emerald-200 mt-0.5">
-              {currentUser.specialty || 'Maternal Health'} &bull; {currentUser.facility_name || 'Health Facility'}
-            </p>
-          </div>
-          <button
-            onClick={() => { setShowAddModal(true); setAddError(null); setAddSuccess(null); }}
-            className="w-full sm:w-auto bg-white text-emerald-800 font-bold px-4 py-2.5 rounded-xl shadow-md hover:bg-emerald-50 transition-all flex items-center justify-center gap-2 text-sm shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>ታካሚ ጨምር</span>
+      <div className={cn('rounded-2xl p-5 text-white relative overflow-hidden', theme.solid)}>
+        <div className="absolute -right-6 -top-6 w-32 h-32 rounded-full bg-white/10" />
+        <div className="absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-white/10" />
+        <div className="relative">
+          <p className="text-xs font-semibold text-white/80">{greeting()}፣</p>
+          <p className="text-xl font-extrabold mt-0.5">{firstName}</p>
+          <p className="text-xs text-white/80 mt-1">{user.specialty || 'የጤና ባለሙያ'}{user.facility_name && ` · ${user.facility_name}`}</p>
+          <p className="text-sm font-bold mt-3">
+            {counts.today > 0 ? `ዛሬ ${counts.today} ቀጠሮ አለዎት` : 'ዛሬ ምንም ቀጠሮ የለም'}
+            {counts.followup > 0 && ` · ${counts.followup} ክትትል ያስፈልጋቸዋል`}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard label="በክትትል ላይ" value={counts.active} icon={Users} onClick={() => onFilterPatients('all')} />
+        <StatCard label="የዛሬ ቀጠሮ" value={counts.today} icon={CalendarCheck2} tone="info" onClick={() => onGoto('appointments')} />
+        <StatCard label="በ7 ቀናት ውስጥ" value={counts.week} icon={CalendarClock} tone="neutral" onClick={() => onFilterPatients('week')} />
+        <StatCard label="ክትትል ያስፈልጋል" value={counts.followup} icon={AlertTriangle} tone="danger" onClick={() => onFilterPatients('followup')} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+        <Card>
+          <CardHeader icon={CalendarCheck2} title="የዛሬ ቀጠሮዎች" subtitle="መጡ ወይስ አልመጡም? ምልክት ያድርጉ" />
+          {todays.length === 0 ? (
+            <EmptyState icon={CalendarDays} title="ዛሬ የታቀደ ቀጠሮ የለም" hint="የሚመጡ ቀጠሮዎችን በ«ቀጠሮዎች» ገጽ ይመልከቱ።" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {todays.map(({ entry, visit }) => (
+                <li key={`${entry.row.id}-${visit.week}`} className="px-4 py-3 flex items-center gap-3">
+                  <button type="button" onClick={() => onOpenPatient(entry.row.id)} className="min-w-0 flex-1 text-left">
+                    <p className="text-sm font-semibold text-slate-900 truncate">{entry.row.name}</p>
+                    <p className="text-[11px] text-slate-500">ሳምንት {visit.week} · {entry.row.phone}</p>
+                  </button>
+                  <VisitActions patientId={entry.row.id} patientName={entry.row.name} visit={visit} onChanged={onChanged} compact />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            icon={AlertTriangle}
+            title="ክትትል የሚያስፈልጋቸው"
+            subtitle="ቀጠሮ ያመለጣቸው ወይም ያልተረጋገጠ"
+            action={followUps.length > 0 ? (
+              <Button variant="soft" size="sm" icon={Send} onClick={() => onMessage(followUps.map(e => e.row.id), 'missed')}>ለሁሉም መልዕክት</Button>
+            ) : undefined}
+          />
+          {followUps.length === 0 ? (
+            <EmptyState icon={CheckCircle2} title="ሁሉም ታካሚዎች በሰዓቱ ናቸው" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {followUps.slice(0, 8).map(e => {
+                const missed = e.insight.missed[e.insight.missed.length - 1];
+                const overdue = e.insight.overdue[0];
+                return (
+                  <li key={e.row.id} className="flex items-center gap-2 pr-3">
+                    <button type="button" onClick={() => onOpenPatient(e.row.id)} className="flex-1 min-w-0 px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50">
+                      <Avatar name={e.row.name} className="w-9 h-9" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
+                        <p className="text-[11px] text-red-600 truncate">
+                          {missed ? `ሳምንት ${missed.week} አምልጧል${missed.record?.missed_reason ? ` — ${missed.record.missed_reason}` : ''}` : overdue ? `ሳምንት ${overdue.week} (${relativeDayLabel(overdue.date)}) — ያልተረጋገጠ` : ''}
+                        </p>
+                      </div>
+                    </button>
+                    <a href={`tel:${e.row.phone}`} className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0" aria-label={`Call ${e.row.name}`}>
+                      <Phone className="w-4 h-4" />
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            icon={HeartPulse}
+            title="ከፍተኛ ጥንቃቄ"
+            action={counts.risk > highRisk.length ? <Button variant="ghost" size="sm" onClick={() => onFilterPatients('risk')}>ሁሉንም ({counts.risk})</Button> : undefined}
+          />
+          {highRisk.length === 0 ? (
+            <EmptyState icon={HeartPulse} title="የጥንቃቄ ማስታወሻ ያላቸው ታካሚዎች የሉም" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {highRisk.map(e => (
+                <li key={e.row.id}>
+                  <button type="button" onClick={() => onOpenPatient(e.row.id)} className="w-full px-4 py-3 text-left hover:bg-slate-50">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
+                      <Badge tone="accent">{e.insight.gaWeeks} ሳምንት</Badge>
+                    </div>
+                    <p className="text-[11px] text-amber-700 truncate mt-0.5">{e.row.risk_notes}</p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" onClick={onAddPatient} className="text-left">
+            <Card className="p-4 h-full hover:shadow-md transition-all">
+              <UserPlus className={cn('w-6 h-6', theme.text)} />
+              <p className="text-sm font-bold text-slate-900 mt-2">ታካሚ ጨምር</p>
+              <p className="text-[11px] text-slate-500">አዲስ መዝግብ ወይም ያለችን አገናኝ</p>
+            </Card>
+          </button>
+          <button type="button" onClick={() => onGoto('messages')} className="text-left">
+            <Card className="p-4 h-full hover:shadow-md transition-all">
+              <Mail className={cn('w-6 h-6', theme.text)} />
+              <p className="text-sm font-bold text-slate-900 mt-2">መልዕክት ላክ</p>
+              <p className="text-[11px] text-slate-500">ለአንድ ወይም ለብዙ ታካሚዎች</p>
+            </Card>
           </button>
         </div>
       </div>
+    </div>
+  );
+}
 
-      {/* Stats Row */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm">
-          <p className="text-[10px] text-gray-500 font-bold uppercase">ጠቅላላ ታካሚዎች</p>
-          <p className="text-2xl font-extrabold mt-1" style={{ color: COLORS.primary }}>{totalPatients}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm">
-          <p className="text-[10px] text-gray-500 font-bold uppercase">ንቁ ክትትሎች</p>
-          <p className="text-2xl font-extrabold mt-1 text-teal-700">
-            {patients.filter(p => (p.ga_weeks || 0) < 42).length}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-amber-100 p-4 shadow-sm">
-          <p className="text-[10px] text-gray-500 font-bold uppercase">ከፍተኛ ጥንቃቄ</p>
-          <p className="text-2xl font-extrabold mt-1 text-amber-600">{highRiskCount}</p>
-        </div>
-      </div>
+// ── Patients ──────────────────────────────────────────────────────────────────
+function PatientsView({ entries, counts, filter, onFilterChange, onOpen, onAdd }: {
+  entries: Entry[];
+  counts: { followup: number; risk: number; week: number; term: number; nodates: number };
+  filter: PatientFilter;
+  onFilterChange: (f: PatientFilter) => void;
+  onOpen: (id: number) => void;
+  onAdd: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const theme = useStaffTheme();
+  const list = entries
+    .filter(e => matchesSearch(search, e.row.name, e.row.phone, e.row.id_number))
+    .filter(({ insight }) => {
+      switch (filter) {
+        case 'followup': return insight.needsFollowUp;
+        case 'risk': return insight.isHighRisk && insight.isActive;
+        case 'week': return Boolean(insight.nextVisit && daysUntil(insight.nextVisit.date) <= 7);
+        case 'term': return insight.isActive && insight.gaWeeks >= 36;
+        case 'nodates': return !insight.hasDates;
+        default: return true;
+      }
+    })
+    .sort((a, b) => Number(b.insight.needsFollowUp) - Number(a.insight.needsFollowUp) || a.row.name.localeCompare(b.row.name));
 
-      {/* Search */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-3 shadow-sm">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-gray-400" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..."
-            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
-          />
-        </div>
-      </div>
+  if (entries.length === 0) {
+    return (
+      <Card>
+        <EmptyState icon={Users} title="ገና ታካሚ የለዎትም" hint="አዲስ ታካሚ ይመዝግቡ ወይም በስልኳ እና በይለፍ ቃሏ ያለችን ታካሚ ያገናኙ።" action={<Button icon={UserPlus} onClick={onAdd}>ታካሚ ጨምር</Button>} />
+      </Card>
+    );
+  }
 
-      {/* Patient List */}
-      <div>
-        <h3 className="text-sm font-bold text-gray-800 mb-3 px-1 flex items-center gap-2">
-          <Users className="w-4 h-4 text-emerald-600" />
-          የታካሚዎች ዝርዝር ({filteredPatients.length})
-        </h3>
-        {loading ? (
-          <div className="bg-white p-12 text-center rounded-2xl border border-emerald-100 text-gray-400">
-            መረጃዎችን በማምጣት ላይ...
-          </div>
-        ) : filteredPatients.length === 0 ? (
-          <div className="bg-white p-8 text-center rounded-2xl border border-emerald-100 text-gray-500 space-y-3">
-            <Users className="w-10 h-10 text-gray-300 mx-auto" />
-            <p className="font-medium text-sm">ምንም የተመዘገበ ታካሚ አልተገኘም</p>
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              አሁን ጨምር
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {filteredPatients.map((patient) => {
-              let gaDisplay = `${patient.ga_weeks || 0} ሳምንት`;
-              if (patient.lnmp) {
-                const diffDays = Math.floor((new Date().getTime() - new Date(patient.lnmp).getTime()) / (1000 * 3600 * 24));
-                const weeks = Math.floor(diffDays / 7);
-                const days = diffDays % 7;
-                gaDisplay = `${weeks} ሳምንት ከ ${days} ቀን`;
-              }
-
-              return (
-                <button
-                  key={patient.id}
-                  onClick={() => handleOpenPatient(patient.id)}
-                  className="bg-white rounded-2xl border border-emerald-100 p-4 text-left hover:shadow-md hover:border-emerald-300 transition-all active:scale-[0.98] w-full"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-gray-900 break-words">{patient.name}</span>
-                        {patient.age && (
-                          <span className="text-[11px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">
-                            {patient.age} ዓመት
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 mt-1">
-                        <span className="inline-flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-gray-400" />
-                          {patient.phone}
-                        </span>
-                        {patient.id_number && (
-                          <span className="text-[10px] bg-gray-50 text-gray-500 px-1.5 py-0.5 rounded-md border border-gray-100">
-                            {patient.id_number}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="bg-emerald-50 text-emerald-800 text-xs font-bold px-2.5 py-1.5 rounded-xl border border-emerald-100 shrink-0">
-                      {gaDisplay}
-                    </div>
+  return (
+    <div className="space-y-4">
+      <SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..." />
+      <FilterChips
+        value={filter}
+        onChange={onFilterChange}
+        options={[
+          { value: 'all', label: 'ሁሉም', count: entries.length },
+          { value: 'followup', label: 'ክትትል ያስፈልጋል', count: counts.followup },
+          { value: 'week', label: 'በዚህ ሳምንት', count: counts.week },
+          { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: counts.risk },
+          { value: 'term', label: '36+ ሳምንት', count: counts.term },
+          ...(counts.nodates ? [{ value: 'nodates' as PatientFilter, label: 'ቀን ያልተመዘገበ', count: counts.nodates }] : [])
+        ]}
+      />
+      {list.length === 0 ? (
+        <Card><EmptyState icon={Users} title="ምንም ታካሚ አልተገኘም" /></Card>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {list.map(({ row, insight }) => (
+            <button key={row.id} type="button" onClick={() => onOpen(row.id)} className="text-left">
+              <Card className={cn('p-4 h-full hover:shadow-md hover:border-slate-300 transition-all active:scale-[0.99]', insight.needsFollowUp && 'border-red-200')}>
+                <div className="flex items-start gap-3">
+                  <Avatar name={row.name} />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-900 truncate">{row.name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{row.phone}{row.age && ` · ${row.age} ዓመት`}</p>
                   </div>
-                  {patient.risk_notes && (
-                    <div className="mt-2.5 p-2 bg-amber-50 text-amber-800 text-[11px] rounded-xl border border-amber-100 flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                      <span className="truncate">{patient.risk_notes}</span>
+                  {insight.hasDates && (
+                    <div className={cn('text-center px-2.5 py-1 rounded-xl shrink-0', theme.soft)}>
+                      <p className={cn('text-base font-extrabold leading-none', theme.textStrong)}>{insight.gaWeeks}</p>
+                      <p className={cn('text-[9px] font-bold', theme.text)}>ሳምንት</p>
                     </div>
                   )}
-                  <div className="mt-2.5 pt-2.5 border-t border-gray-50 flex items-center justify-between text-xs text-gray-500">
-                    <span>ደም: <strong>{patient.blood_type || 'ያልተገለጸ'}</strong></span>
-                    <span className="text-emerald-700 font-bold flex items-center gap-0.5">
-                      ክትትል <ChevronRight className="w-3.5 h-3.5" />
-                    </span>
+                </div>
+                {insight.hasDates && (
+                  <div className="mt-3 h-1.5 rounded-full bg-slate-100 overflow-hidden" title={`${insight.gaWeeks}/40`}>
+                    <div className={cn('h-full rounded-full', theme.dot)} style={{ width: `${Math.min(100, (insight.gaWeeks / 40) * 100)}%` }} />
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 mt-3">
+                  {insight.needsFollowUp && <Badge tone="danger">ክትትል ያስፈልጋል</Badge>}
+                  {insight.isHighRisk && <Badge tone="warning"><AlertTriangle className="w-3 h-3" /> ጥንቃቄ</Badge>}
+                  {!insight.hasDates && <Badge>ቀን ያልተመዘገበ</Badge>}
+                  {insight.nextVisit && (
+                    <span className="text-[11px] text-slate-500 ml-auto">
+                      ቀጣይ፡ <strong className="text-slate-700">{relativeDayLabel(insight.nextVisit.date)}</strong>
+                    </span>
+                  )}
+                </div>
+              </Card>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
 
-  // ── Patient Detail View ───────────────────────────────────────────────────
-  const renderPatientDetail = () => {
-    if (!patientDetails) return null;
-    const p = patientDetails.patient;
+// ── Appointments ──────────────────────────────────────────────────────────────
+interface AgendaItem { entry: Entry; visit: VisitInfo }
 
-    let gaDisplay = `${p.ga_weeks || 0} ሳምንት`;
-    if (p.lnmp) {
-      const diffDays = Math.floor((new Date().getTime() - new Date(p.lnmp).getTime()) / (1000 * 3600 * 24));
-      const weeks = Math.floor(diffDays / 7);
-      const days = diffDays % 7;
-      gaDisplay = `${weeks} ሳምንት ከ ${days} ቀን`;
-    }
+function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entry[]; onOpenPatient: (id: number) => void; onChanged: () => void }) {
+  const theme = useStaffTheme();
+  const [mode, setMode] = useState<'upcoming' | 'action' | 'done'>('upcoming');
+  const [day, setDay] = useState<number | null>(null); // offset from today, for the day strip
 
-    return (
-      <div className="space-y-4">
-        {/* Back button */}
-        <button
-          onClick={closePatientDetail}
-          className="text-sm font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-1.5"
-        >
-          <ChevronDown className="w-4 h-4 rotate-90" />
-          ወደ ታካሚዎች ዝርዝር ተመለስ
-        </button>
+  const all: AgendaItem[] = entries.flatMap(entry => entry.insight.visits.map(visit => ({ entry, visit })));
+  const upcoming = all
+    .filter(i => (i.visit.state === 'today' || i.visit.state === 'upcoming') && daysUntil(i.visit.date) <= 30)
+    .sort((a, b) => a.visit.date.getTime() - b.visit.date.getTime());
+  const action = all
+    .filter(i => i.visit.state === 'overdue' || (i.visit.state === 'missed' && i.entry.insight.needsFollowUp))
+    .sort((a, b) => b.visit.date.getTime() - a.visit.date.getTime());
+  const done = all
+    .filter(i => i.visit.state === 'completed')
+    .sort((a, b) => new Date(b.visit.record?.marked_at || b.visit.date).getTime() - new Date(a.visit.record?.marked_at || a.visit.date).getTime())
+    .slice(0, 50);
 
-        {/* Patient Info Card */}
-        <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-emerald-50 flex items-center justify-between"
-            style={{ background: `linear-gradient(135deg, ${COLORS.primaryDark}10, ${COLORS.primaryLight})` }}>
-            <div>
-              <h3 className="font-bold text-gray-900 text-base">{p.name}</h3>
-              <p className="text-xs text-gray-500 mt-0.5">
-                {p.phone} {p.id_number && `• ID: ${p.id_number}`}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-gray-500">የእርግዝና ሳምንት</p>
-              <p className="text-lg font-extrabold" style={{ color: COLORS.primary }}>{gaDisplay}</p>
-            </div>
-          </div>
+  const strip = Array.from({ length: 14 }, (_, i) => {
+    const d = startOfDay(new Date());
+    d.setDate(d.getDate() + i);
+    return { offset: i, date: d, count: upcoming.filter(u => daysUntil(u.visit.date) === i).length };
+  });
 
-          {/* Pregnancy Profile */}
-          <div className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-emerald-600" />
-                የእርግዝና መረጃ
-              </span>
+  const list = mode === 'upcoming'
+    ? upcoming.filter(i => day === null || daysUntil(i.visit.date) === day)
+    : mode === 'action' ? action : done;
+
+  // Group by calendar day
+  const groups: { key: string; date: Date; items: AgendaItem[] }[] = [];
+  for (const item of list) {
+    const key = startOfDay(item.visit.date).toISOString();
+    const g = groups[groups.length - 1];
+    if (g && g.key === key) g.items.push(item);
+    else groups.push({ key, date: item.visit.date, items: [item] });
+  }
+
+  return (
+    <div className="space-y-4">
+      <Segmented
+        value={mode}
+        onChange={(m) => { setMode(m); setDay(null); }}
+        className="max-w-xl"
+        options={[
+          { value: 'upcoming', label: `የሚመጡ (${upcoming.length})` },
+          { value: 'action', label: `እርምጃ የሚሹ (${action.length})` },
+          { value: 'done', label: 'የተጠናቀቁ' }
+        ]}
+      />
+
+      {mode === 'upcoming' && (
+        <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-1">
+          {strip.map(s => {
+            const active = day === s.offset;
+            return (
               <button
-                onClick={() => setIsEditingProfile(!isEditingProfile)}
-                className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1"
+                key={s.offset}
+                type="button"
+                onClick={() => setDay(active ? null : s.offset)}
+                className={cn(
+                  'shrink-0 w-14 py-2 rounded-2xl border text-center transition-all',
+                  active ? cn(theme.solid, 'border-transparent') : 'bg-white border-slate-200',
+                  (s.date.getDay() === 0 || s.date.getDay() === 6) && !active && 'bg-slate-50 text-slate-400'
+                )}
               >
-                <Edit3 className="w-3 h-3" />
-                {isEditingProfile ? 'ሰርዝ' : 'አሻሽል'}
+                <span className={cn('block text-[10px] font-semibold', active ? 'text-white/80' : 'text-slate-500')}>{WEEKDAYS_AM[s.date.getDay()].slice(0, 3)}</span>
+                <span className="block text-lg font-extrabold leading-tight">{s.date.getDate()}</span>
+                <span className={cn('block text-[10px] font-bold', active ? 'text-white' : s.count ? theme.text : 'text-slate-300')}>{s.count || '·'}</span>
               </button>
-            </div>
-
-            {isEditingProfile ? (
-              <div className="space-y-3 pt-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">የደም አይነት</label>
-                    <select value={editBloodType} onChange={(e) => setEditBloodType(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 bg-white">
-                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(bt => (
-                        <option key={bt} value={bt}>{bt}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Rh Factor</label>
-                    <select value={editRhFactor} onChange={(e) => setEditRhFactor(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 bg-white">
-                      <option value="+">ፖዘቲቭ (+)</option>
-                      <option value="-">ኔጌቲቭ (-)</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">የጥንቃቄ ማስታወሻ</label>
-                  <textarea rows={2} value={editRiskNotes} onChange={(e) => setEditRiskNotes(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200" />
-                </div>
-                <button
-                  onClick={handleSaveProfileChanges}
-                  className="w-full py-2.5 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm"
-                  style={{ backgroundColor: COLORS.primary }}
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  ለውጦቹን መዝግብ
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="bg-gray-50 p-2.5 rounded-xl">
-                  <span className="text-gray-500 block text-[10px]">የመጨረሻ የወር አበባ</span>
-                  <span className="font-bold text-gray-800 text-[11px]">
-                    {p.lnmp ? formatEC(new Date(p.lnmp)) : 'ያልተገለጸ'}
-                  </span>
-                </div>
-                <div className="bg-gray-50 p-2.5 rounded-xl">
-                  <span className="text-gray-500 block text-[10px]">የእርግዝና ሳምንት</span>
-                  <span className="font-bold text-emerald-700">{p.ga_weeks || 0} ሳምንት</span>
-                </div>
-                <div className="bg-gray-50 p-2.5 rounded-xl">
-                  <span className="text-gray-500 block text-[10px]">የደም አይነት</span>
-                  <span className="font-bold text-gray-800">{p.blood_type || 'N/A'} ({p.rh_factor || ''})</span>
-                </div>
-                <div className="bg-gray-50 p-2.5 rounded-xl">
-                  <span className="text-gray-500 block text-[10px]">እድሜ</span>
-                  <span className="font-bold text-gray-800">{p.age || 'N/A'} ዓመት</span>
-                </div>
-              </div>
-            )}
-
-            {p.risk_notes && !isEditingProfile && (
-              <div className="p-3 bg-amber-50 text-amber-900 rounded-xl border border-amber-200 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span><strong>ልዩ ክትትል፡</strong> {p.risk_notes}</span>
-              </div>
-            )}
-          </div>
+            );
+          })}
         </div>
+      )}
 
-        {/* ANC Appointments */}
-        <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-emerald-50 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-emerald-600" />
-            <h4 className="font-bold text-sm text-gray-900">የANC ቀጠሮዎች</h4>
-          </div>
-          <div className="divide-y divide-gray-50">
-            {[12, 20, 26, 30, 34, 36, 38, 40, 41, 42].map((week) => {
-              const existingAppt = patientDetails.appointments.find(a => a.week === week);
-              const status = existingAppt?.status || 'scheduled';
-              let apptDateStr = 'ተለዋዋጭ';
-              let rawDate = new Date();
-              if (p.lnmp) {
-                rawDate = new Date(p.lnmp);
-                rawDate.setDate(rawDate.getDate() + week * 7);
-                apptDateStr = formatEC(rawDate);
-              }
-
-              const statusBadge: Record<string, { bg: string; text: string; icon: any }> = {
-                completed: { bg: 'bg-emerald-100', text: 'text-emerald-800', icon: CheckCircle2 },
-                missed: { bg: 'bg-red-100', text: 'text-red-800', icon: AlertTriangle },
-                scheduled: { bg: 'bg-gray-100', text: 'text-gray-600', icon: Clock },
-              };
-              const badge = statusBadge[status] || statusBadge.scheduled;
-
-              return (
-                <div key={week} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-gray-50 transition-colors">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-gray-800">ሳምንት {week}</span>
-                      <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1', badge.bg, badge.text)}>
-                        <badge.icon className="w-3 h-3" />
-                        {status === 'completed' ? 'ተጠናቋል' : status === 'missed' ? 'አምልጧል' : 'በመጠባበቅ'}
-                      </span>
-                    </div>
-                    <div className="text-gray-500 text-[11px] mt-0.5">
-                      {apptDateStr} {existingAppt?.missed_reason && `• ምክንያት: ${existingAppt.missed_reason}`}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setMissedApptModal({
-                      show: true,
-                      week,
-                      appointmentId: existingAppt?.id,
-                      description: `${week}ኛው ሳምንት ክትትል`,
-                      appointmentDate: rawDate.toISOString()
-                    })}
-                    className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg text-[11px] transition-all shrink-0 cursor-pointer"
-                  >
-                    ሁኔታ ቀይር
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Send Reminder */}
-        <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm p-4 space-y-3">
-          <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
-            <Bell className="w-4 h-4 text-emerald-600" />
-            ለታካሚው ማሳሰቢያ ይላኩ
-          </h4>
-          <form onSubmit={handleSendReminder} className="space-y-2.5">
-            <input
-              type="text"
-              value={reminderTitle}
-              onChange={(e) => setReminderTitle(e.target.value)}
-              placeholder="የማሳሰቢያው ርዕስ"
-              className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 bg-white"
-            />
-            <textarea
-              rows={2}
-              value={reminderMessage}
-              onChange={(e) => setReminderMessage(e.target.value)}
-              placeholder="መልዕክትዎን እዚህ ይጻፉ..."
-              className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 bg-white"
-            />
-            <button
-              type="submit"
-              disabled={sendingReminder}
-              className="w-full py-2.5 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm hover:brightness-110 transition-all disabled:opacity-50 cursor-pointer"
-              style={{ backgroundColor: COLORS.primary }}
-            >
-              <Send className="w-3.5 h-3.5" />
-              {sendingReminder ? 'በመላክ ላይ...' : 'ማሳሰቢያ ላክ'}
-            </button>
-          </form>
-
-          {/* Previous Reminders */}
-          {patientDetails.reminders?.length > 0 && (
-            <div className="pt-2 border-t border-gray-100 space-y-1.5">
-              <span className="text-[10px] font-bold text-gray-500 uppercase">የተላኩ የቀድሞ መልዕክቶች:</span>
-              <div className="space-y-1 max-h-32 overflow-y-auto">
-                {patientDetails.reminders.map((r) => (
-                  <div key={r.id} className="p-2 bg-emerald-50 rounded-lg border border-emerald-100 text-[11px]">
-                    <div className="font-bold text-gray-800">{r.title}</div>
-                    <div className="text-gray-600">{r.message}</div>
-                  </div>
-                ))}
+      {groups.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={mode === 'action' ? CheckCircle2 : CalendarDays}
+            title={mode === 'upcoming' ? (day === null ? 'በሚቀጥሉት 30 ቀናት ቀጠሮ የለም' : 'በዚህ ቀን ቀጠሮ የለም') : mode === 'action' ? 'እርምጃ የሚሻ ቀጠሮ የለም' : 'ገና የተጠናቀቀ ቀጠሮ አልተመዘገበም'}
+          />
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {groups.map(g => (
+            <section key={g.key}>
+              <div className="flex items-baseline justify-between gap-2 px-1 mb-2">
+                <h3 className="text-sm font-bold text-slate-800">{formatDual(g.date, true)}</h3>
+                <span className={cn('text-xs font-semibold', daysUntil(g.date) === 0 ? theme.text : 'text-slate-500')}>{relativeDayLabel(g.date)}</span>
               </div>
-            </div>
-          )}
+              <Card>
+                <ul className="divide-y divide-slate-100">
+                  {g.items.map(({ entry, visit }) => (
+                    <li key={`${entry.row.id}-${visit.week}`} className="px-4 py-3 flex items-center gap-3">
+                      <button type="button" onClick={() => onOpenPatient(entry.row.id)} className="min-w-0 flex-1 text-left flex items-center gap-3">
+                        <span className="w-10 text-center shrink-0">
+                          <span className="block text-[10px] text-slate-400 font-semibold">ሳምንት</span>
+                          <span className="block text-base font-extrabold text-slate-800 leading-none">{visit.week}</span>
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold text-slate-900 truncate">{entry.row.name}</span>
+                          <span className="flex flex-wrap items-center gap-1 mt-0.5">
+                            <VisitStateBadge visit={visit} />
+                            {visit.isShifted && <Badge tone="info">ተሸጋግሯል</Badge>}
+                            {entry.insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
+                          </span>
+                          {visit.record?.missed_reason && <span className="block text-[11px] text-red-600 mt-0.5 truncate">{visit.record.missed_reason}</span>}
+                        </span>
+                      </button>
+                      {mode === 'action' && (
+                        <a href={`tel:${entry.row.phone}`} className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0" aria-label={`Call ${entry.row.name}`}>
+                          <Phone className="w-4 h-4" />
+                        </a>
+                      )}
+                      {mode !== 'done' && <VisitActions patientId={entry.row.id} patientName={entry.row.name} visit={visit} onChanged={onChanged} compact />}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            </section>
+          ))}
         </div>
-      </div>
-    );
+      )}
+    </div>
+  );
+}
+
+// ── Messages ──────────────────────────────────────────────────────────────────
+type Audience = 'all' | 'followup' | 'week' | 'risk' | 'custom';
+
+function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
+  entries: Entry[];
+  sent: SentReminder[];
+  preset: { ids: number[]; template?: string } | null;
+  onPresetUsed: () => void;
+  onSent: () => void;
+}) {
+  const toast = useToast();
+  const inputCls = useInputClass();
+  const theme = useStaffTheme();
+  const [audience, setAudience] = useState<Audience>('all');
+  const [custom, setCustom] = useState<Set<number>>(new Set());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [title, setTitle] = useState(MESSAGE_TEMPLATES[0].title);
+  const [message, setMessage] = useState('');
+  const [type, setType] = useState<MessageType>('appointment');
+  const [sending, setSending] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+
+  const applyTemplate = (key: string) => {
+    const t = MESSAGE_TEMPLATES.find(x => x.key === key);
+    if (t) { setTitle(t.title); setMessage(t.message); setType(t.type); }
   };
 
-  // ── Schedule View ────────────────────────────────────────────────────────
-  const renderScheduleView = () => (
-    <div className="space-y-5">
-      <div className="flex items-center gap-2">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white" style={{ backgroundColor: COLORS.primary }}>
-          <ClipboardList className="w-5 h-5" />
-        </div>
-        <div>
-          <h3 className="font-bold text-gray-900">የቀጠሮ አቅጣጫ</h3>
-          <p className="text-[11px] text-gray-500">አስተዳደግ እና ምክሮች</p>
-        </div>
-      </div>
-      <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm p-4">
-        <p className="text-xs text-gray-500 mb-3">እስካሁን የተመዘገቡት {totalPatients} ታካሚዎችን ይከታተሉ።</p>
-        <p className="text-xs text-gray-400">በዚህ ክፍል ውስጥ ቀጣይ ማሻሻያዎች ይመጣሉ።</p>
-      </div>
-    </div>
-  );
+  // Arriving from "message all follow-ups" on the Today tab.
+  useEffect(() => {
+    if (!preset) return;
+    setAudience('custom');
+    setCustom(new Set(preset.ids));
+    if (preset.template) applyTemplate(preset.template);
+    onPresetUsed();
+  }, [preset]);
 
-  const renderRemindersView = () => (
-    <div className="space-y-5">
-      <div className="flex items-center gap-2">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white" style={{ backgroundColor: COLORS.primary }}>
-          <Bell className="w-5 h-5" />
-        </div>
-        <div>
-          <h3 className="font-bold text-gray-900">መልዕክቶች</h3>
-          <p className="text-[11px] text-gray-500">የተላኩ ማሳሰቢያዎች</p>
-        </div>
-      </div>
-      <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm p-4">
-        <p className="text-xs text-gray-400">ምንም የተላኩ መልዕክቶች አሉ።</p>
-      </div>
-    </div>
-  );
+  const audiences: Record<Audience, number[]> = {
+    all: entries.filter(e => e.row.is_active !== false).map(e => e.row.id),
+    followup: entries.filter(e => e.insight.needsFollowUp).map(e => e.row.id),
+    week: entries.filter(e => e.insight.nextVisit && daysUntil(e.insight.nextVisit.date) <= 7).map(e => e.row.id),
+    risk: entries.filter(e => e.insight.isHighRisk && e.insight.isActive).map(e => e.row.id),
+    custom: [...custom]
+  };
+  const recipients = audiences[audience];
 
-  // ── Main render ──────────────────────────────────────────────────────────
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (recipients.length === 0 || !title.trim() || !message.trim()) return;
+    if (recipients.length > 1 && !window.confirm(`መልዕክቱ ለ${recipients.length} ታካሚዎች ይላካል። ይቀጥሉ?`)) return;
+    setSending(true);
+    try {
+      const res = await api.sendBulkReminder({ patient_ids: recipients, title: title.trim(), message: message.trim(), reminder_type: type });
+      toast(`መልዕክቱ ለ${res.sent.length} ታካሚዎች ተልኳል`);
+      setMessage('');
+      onSent();
+    } catch (err: any) {
+      toast(err.message || 'መላክ አልተቻለም', 'danger');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // Collapse one bulk send (same text within the same minute) into a single history row.
+  const history = useMemo(() => {
+    const groups: { key: string; first: SentReminder; names: string[]; read: number }[] = [];
+    for (const r of sent) {
+      const key = `${r.title}|${r.message}|${String(r.created_at).slice(0, 16)}`;
+      const g = groups.find(x => x.key === key);
+      if (g) {
+        g.names.push(r.patient_name || '');
+        if (r.is_read) g.read++;
+      } else {
+        groups.push({ key, first: r, names: [r.patient_name || ''], read: r.is_read ? 1 : 0 });
+      }
+    }
+    return groups.filter(g => matchesSearch(historySearch, g.first.title, g.first.message, ...g.names));
+  }, [sent, historySearch]);
+
+  const pickerList = entries.filter(e => matchesSearch(pickerSearch, e.row.name, e.row.phone));
+
   return (
-    <div data-portal="clinician" className="flex min-h-[calc(100vh-4rem)]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-56 bg-white border-r border-emerald-100 flex-col shrink-0">
-        <div className="p-4 border-b border-emerald-50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white text-sm font-bold" style={{ backgroundColor: COLORS.primary }}>
-              <Stethoscope className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold text-gray-900">ባለሙያ ፖርታል</h1>
-              <p className="text-[10px] text-gray-500">Maternal Health</p>
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start">
+      <Card>
+        <CardHeader icon={Send} title="አዲስ መልዕክት" subtitle="ታካሚዎች በመተግበሪያው ውስጥ ያዩታል" />
+        <form onSubmit={send} className="p-4 space-y-4">
+          <div>
+            <p className="text-xs font-semibold text-slate-700 mb-1.5">ለማን?</p>
+            <FilterChips
+              value={audience}
+              onChange={(a) => { setAudience(a); if (a === 'custom') setPickerOpen(true); }}
+              options={[
+                { value: 'all', label: 'ሁሉም', count: audiences.all.length },
+                { value: 'followup', label: 'ክትትል የሚያስፈልጋቸው', count: audiences.followup.length },
+                { value: 'week', label: 'በዚህ ሳምንት ቀጠሮ', count: audiences.week.length },
+                { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: audiences.risk.length },
+                { value: 'custom', label: 'የመረጥኳቸው', count: custom.size }
+              ]}
+            />
+            {audience === 'custom' && (
+              <button type="button" onClick={() => setPickerOpen(true)} className={cn('mt-2 text-xs font-bold', theme.text)}>
+                ታካሚዎችን ምረጥ ({custom.size}) →
+              </button>
+            )}
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-slate-700 mb-1.5">ዝግጁ መልዕክቶች</p>
+            <div className="flex gap-2 overflow-x-auto md:overflow-visible md:flex-wrap no-scrollbar -mx-1 px-1">
+              {MESSAGE_TEMPLATES.map(t => (
+                <button key={t.key} type="button" onClick={() => applyTemplate(t.key)}
+                  className="shrink-0 px-3 py-1.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-slate-300">
+                  {t.label}
+                </button>
+              ))}
             </div>
           </div>
-        </div>
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map(renderNavItem)}
-        </nav>
-        <div className="p-3 border-t border-emerald-50">
-          <div className="flex items-center gap-2.5 px-3 py-2">
-            <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 text-xs font-bold">
-              {currentUser.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-gray-900 truncate">{currentUser.name.split(' ')[0]}</p>
-              <p className="text-[10px] text-gray-500 truncate">ባለሙያ</p>
-            </div>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <Field label="ርዕስ" required>
+              <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} required />
+            </Field>
+            <Field label="አይነት">
+              <select className={inputCls} value={type} onChange={(e) => setType(e.target.value as MessageType)}>
+                {(Object.keys(MESSAGE_TYPE_LABEL) as MessageType[]).map(t => <option key={t} value={t}>{MESSAGE_TYPE_LABEL[t]}</option>)}
+              </select>
+            </Field>
           </div>
-        </div>
-      </aside>
+          <Field label="መልዕክት" required hint={`${message.length} ፊደላት`}>
+            <textarea className={inputCls} rows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="መልዕክትዎን እዚህ ይጻፉ..." required />
+          </Field>
+          <Button type="submit" size="lg" icon={Send} className="w-full" disabled={sending || recipients.length === 0 || !message.trim()}>
+            {sending ? 'በመላክ ላይ...' : `ላክ (${recipients.length})`}
+          </Button>
+        </form>
+      </Card>
 
-      {/* Mobile Header */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-40 bg-white border-b border-emerald-100 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: COLORS.primary }}>
-            <Stethoscope className="w-4 h-4" />
-          </div>
-          <span className="font-bold text-sm text-gray-900">ባለሙያ ፖርታል</span>
+      <Card>
+        <CardHeader icon={MessageSquare} title="የተላኩ መልዕክቶች" subtitle={`${sent.length} በአጠቃላይ`} />
+        <div className="p-3 border-b border-slate-100">
+          <SearchInput value={historySearch} onChange={setHistorySearch} placeholder="በመልዕክት ወይም በታካሚ ስም ፈልግ..." />
         </div>
-        <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-gray-100">
-          {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
-      </div>
-
-      {/* Mobile Sidebar Overlay */}
-      {sidebarOpen && (
-        <div className="md:hidden fixed inset-0 z-30 bg-black/50" onClick={() => setSidebarOpen(false)}>
-          <div className="absolute left-0 top-0 bottom-0 w-64 bg-white p-4 space-y-1" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
-              <span className="font-bold text-sm">ምርጫዎች</span>
-              <button onClick={() => setSidebarOpen(false)}><X className="w-5 h-5" /></button>
-            </div>
-            {navItems.map(renderNavItem)}
-          </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <main className="flex-1 md:ml-0 pt-14 md:pt-0 p-4 md:p-6 max-w-5xl">
-        {selectedPatientId && view === 'appointments' ? (
-          renderPatientDetail()
+        {history.length === 0 ? (
+          <EmptyState icon={MessageSquare} title="ገና መልዕክት አልላኩም" />
         ) : (
-          <>
-            {view === 'patients' && renderPatientsView()}
-            {view === 'appointments' && !selectedPatientId && (
-              <div className="text-center py-20 text-gray-400">
-                ታካሚን ይምረጡ እና የቀጠሮ ዝርዝር ይመልከቱ
-              </div>
-            )}
-            {view === 'reminders' && renderRemindersView()}
-            {view === 'schedule' && renderScheduleView()}
-          </>
+          <ul className="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
+            {history.map(g => (
+              <li key={g.key} className="px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-slate-900 truncate">{g.first.title}</p>
+                  <span className="text-[10px] text-slate-400 shrink-0">{formatEC(new Date(g.first.created_at))}</span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{g.first.message}</p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <Badge>{MESSAGE_TYPE_LABEL[g.first.reminder_type as MessageType] || g.first.reminder_type}</Badge>
+                  <span className="text-[11px] text-slate-500 truncate max-w-[60%]">
+                    {g.names.length === 1 ? g.names[0] : `${g.names.length} ታካሚዎች`}
+                  </span>
+                  <span className="text-[10px] text-slate-400 ml-auto">{g.read}/{g.names.length} ታይቷል</span>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
-      </main>
+      </Card>
 
-      {/* ── Modals ───────────────────────────────────────────────────────── */}
-      {typeof document !== 'undefined' && createPortal(
+      <Sheet
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="ታካሚዎችን ይምረጡ"
+        subtitle={`${custom.size} ተመርጠዋል`}
+        footer={
+          <div className="flex gap-2">
+            <Button variant="secondary" className="flex-1" onClick={() => setCustom(custom.size === entries.length ? new Set() : new Set(entries.map(e => e.row.id)))}>
+              {custom.size === entries.length ? 'ሁሉንም አንሳ' : 'ሁሉንም ምረጥ'}
+            </Button>
+            <Button className="flex-1" onClick={() => setPickerOpen(false)}>ጨርሻለሁ</Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <SearchInput value={pickerSearch} onChange={setPickerSearch} placeholder="ፈልግ..." />
+          <ul className="space-y-1.5">
+            {pickerList.map(e => {
+              const checked = custom.has(e.row.id);
+              return (
+                <li key={e.row.id}>
+                  <label className={cn('flex items-center gap-3 p-3 rounded-xl border bg-white cursor-pointer', checked ? theme.border : 'border-slate-200')}>
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 accent-emerald-600"
+                      checked={checked}
+                      onChange={() => setCustom(prev => {
+                        const next = new Set(prev);
+                        next.has(e.row.id) ? next.delete(e.row.id) : next.add(e.row.id);
+                        return next;
+                      })}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-slate-900 truncate">{e.row.name}</span>
+                      <span className="block text-[11px] text-slate-500">{e.row.phone}</span>
+                    </span>
+                    {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </Sheet>
+    </div>
+  );
+}
+
+// ── Add patient ───────────────────────────────────────────────────────────────
+function AddPatientSheet({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
+  const [mode, setMode] = useState<'new' | 'link'>('new');
+  return (
+    <Sheet open={open} onClose={onClose} title="ታካሚ ጨምር" wide>
+      <div className="space-y-4">
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'new', label: 'አዲስ መዝግብ', icon: UserPlus },
+            { value: 'link', label: 'ያለችን አገናኝ', icon: Link2 }
+          ]}
+        />
+        {mode === 'new' ? (
+          <PatientForm
+            onSubmit={async (payload) => {
+              const res = await api.registerNewPatient(payload);
+              onAdded();
+              return { tempPassword: res.patient?.tempPassword };
+            }}
+          />
+        ) : (
+          <LinkPatientForm onLinked={() => { onAdded(); onClose(); }} />
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+function LinkPatientForm({ onLinked }: { onLinked: () => void }) {
+  const toast = useToast();
+  const inputCls = useInputClass();
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await api.addPatientByCredentials(phone.trim(), password, notes.trim() || undefined);
+      toast('ታካሚዋ ወደ ዝርዝርዎ ተጨምራለች');
+      onLinked();
+    } catch (err: any) {
+      setError(err.message || 'ማገናኘት አልተቻለም');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <Alert tone="info">ታካሚዋ በመተግበሪያው ቀድማ ከተመዘገበች፣ ፈቃዷን ለማረጋገጥ ስልኳን እና የይለፍ ቃሏን እንድታስገባ ይጠይቋት።</Alert>
+      {error && <Alert tone="danger">{error}</Alert>}
+      <Field label="የታካሚው ስልክ ቁጥር" required>
+        <input className={inputCls} type="tel" inputMode="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="09..." />
+      </Field>
+      <Field label="የታካሚው የይለፍ ቃል" required>
+        <input className={inputCls} type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+      </Field>
+      <Field label="ማስታወሻ">
+        <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </Field>
+      <Button type="submit" size="lg" icon={Link2} className="w-full" disabled={busy}>{busy ? 'በማገናኘት ላይ...' : 'አገናኝ'}</Button>
+    </form>
+  );
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+function SettingsView({ user, holidays, onHolidaysChange, onUserUpdated }: {
+  user: User;
+  holidays: CustomHoliday[];
+  onHolidaysChange: (h: CustomHoliday[]) => void;
+  onUserUpdated: (u: User) => void;
+}) {
+  const [section, setSection] = useState<'account' | 'holidays'>('account');
+  return (
+    <div className="space-y-4">
+      <Segmented
+        value={section}
+        onChange={setSection}
+        className="max-w-md"
+        options={[
+          { value: 'account', label: 'የእኔ አካውንት', icon: UserCog },
+          { value: 'holidays', label: 'በዓላት', icon: CalendarDays }
+        ]}
+      />
+      {section === 'account' && <AccountSettings user={user} onUserUpdated={onUserUpdated} />}
+      {section === 'holidays' && (
         <>
-          {/* Add Patient Modal */}
-          <AnimatePresence>
-            {showAddModal && (
-              <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col max-h-[90dvh]"
-                >
-                  <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between shrink-0"
-                    style={{ backgroundColor: `${COLORS.primary}10` }}>
-                    <h3 className="font-bold text-sm flex items-center gap-2" style={{ color: COLORS.primaryDark }}>
-                      <UserPlus className="w-5 h-5" />
-                      ታካሚ ጨምር
-                    </h3>
-                    <button type="button" onClick={() => setShowAddModal(false)} className="p-1.5 rounded-lg hover:bg-gray-100">
-                      <X className="w-5 h-5 text-gray-500" />
-                    </button>
-                  </div>
-                  <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
-                    <div className="grid grid-cols-2 gap-1 bg-gray-100 p-1 rounded-xl">
-                      <button
-                        type="button"
-                        onClick={() => { setAddMode('credentials'); setAddError(null); setAddSuccess(null); }}
-                        className={cn('py-2 px-2 text-[11px] font-bold rounded-lg transition-all leading-tight',
-                          addMode === 'credentials' ? 'bg-white shadow-sm text-emerald-800' : 'text-gray-500')}
-                      >
-                        በስልክ እና የይለፍ ቃል
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setAddMode('new'); setAddError(null); setAddSuccess(null); }}
-                        className={cn('py-2 px-2 text-[11px] font-bold rounded-lg transition-all leading-tight',
-                          addMode === 'new' ? 'bg-white shadow-sm text-emerald-800' : 'text-gray-500')}
-                      >
-                        አዲስ መመዝገቢያ
-                      </button>
-                    </div>
-
-                    {addError && (
-                      <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs flex items-center gap-2 border border-red-200">
-                        <AlertTriangle className="w-4 h-4 shrink-0" />
-                        <span>{addError}</span>
-                      </div>
-                    )}
-                    {addSuccess && (
-                      <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs flex items-center gap-2 border border-emerald-200">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>{addSuccess}</span>
-                      </div>
-                    )}
-
-                    {addMode === 'credentials' ? (
-                      <form onSubmit={handleAddByCredentials} className="space-y-3">
-                        <div className="p-3 rounded-xl text-xs border" style={{ backgroundColor: `${COLORS.primaryLight}`, borderColor: COLORS.border }}>
-                          💡 የታካሚውን ስልክ ቁጥር እና የይለፍ ቃል ያስገቡ ወደ ክትትል ዝርዝርዎ ለማካተት።
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">ስልክ ቁጥር *</label>
-                          <input type="tel" required value={credPhone} onChange={(e) => setCredPhone(e.target.value)} placeholder="09..."
-                            className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">የይለፍ ቃል *</label>
-                          <input type="password" required value={credPassword} onChange={(e) => setCredPassword(e.target.value)} placeholder="••••••••"
-                            className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">ማስታወሻ</label>
-                          <textarea rows={2} value={credNotes} onChange={(e) => setCredNotes(e.target.value)}
-                            className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200" />
-                        </div>
-                        <button type="submit" className="w-full py-3 text-white font-bold rounded-xl shadow-md text-sm flex items-center justify-center gap-2"
-                          style={{ backgroundColor: COLORS.primary }}>
-                          <Plus className="w-4 h-4" />
-                          አገናኝ (Link Patient)
-                        </button>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleRegisterNewPatient} className="space-y-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">ሙሉ ስም *</label>
-                          <input type="text" required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="ለምሳሌ፡ ጽዮን ተስፋዬ"
-                            className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:ring-2 focus:ring-emerald-500/30" />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-xs font-semibold text-gray-700 mb-1">ስልክ ቁጥር *</label>
-                            <input type="tel" required value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="0911..."
-                              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-gray-700 mb-1">እድሜ</label>
-                            <input type="number" value={newAge} onChange={(e) => setNewAge(e.target.value)} placeholder="24"
-                              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200" />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">የመጨረሻ የወር አበባ (LNMP)</label>
-                          <EthiopianDatePicker value={newLnmp} onChange={(iso) => setNewLnmp(iso)} />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-xs font-semibold text-gray-700 mb-1">የደም አይነት</label>
-                            <select value={newBloodType} onChange={(e) => setNewBloodType(e.target.value)}
-                              className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white">
-                              {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(bt => <option key={bt} value={bt}>{bt}</option>)}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-gray-700 mb-1">Rh Factor</label>
-                            <select value={newRhFactor} onChange={(e) => setNewRhFactor(e.target.value)}
-                              className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white">
-                              <option value="+">ፖዘቲቭ (+)</option>
-                              <option value="-">ኔጌቲቭ (-)</option>
-                            </select>
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 mb-1">የጥንቃቄ ማስታወሻ</label>
-                          <textarea rows={2} value={newRiskNotes} onChange={(e) => setNewRiskNotes(e.target.value)} placeholder="አለርጂ፣ ግፊት፣ ስኳር..."
-                            className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200" />
-                        </div>
-                        <button type="submit" className="w-full py-3 text-white font-bold rounded-xl shadow-md text-sm"
-                          style={{ backgroundColor: COLORS.primary }}>
-                          ታካሚውን መዝግብ
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                </motion.div>
-              </div>
-            )}
-          </AnimatePresence>
-
-          {/* Missed Appointment Modal */}
-          <AnimatePresence>
-            {missedApptModal && (
-              <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 bg-black/60 backdrop-blur-sm">
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
-                >
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-gray-900">የቀጠሮ ሁኔታ ማዘመኛ</h4>
-                    <button type="button" onClick={() => setMissedApptModal(null)}><X className="w-4 h-4 text-gray-400" /></button>
-                  </div>
-                  <p className="text-xs text-gray-600">
-                    ለሳምንት <strong>{missedApptModal.week}</strong> ክትትል የታካሚውን ሁኔታ ይምረጡ።
-                  </p>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">ምክንያት</label>
-                    <input type="text" value={missedReason} onChange={(e) => setMissedReason(e.target.value)} placeholder="ለምሳሌ፡ የትራንስፖርት እጥረት..."
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200" />
-                  </div>
-                  <div className="space-y-2 pt-2">
-                    <button type="button" onClick={() => handleMarkAppointmentStatus('completed')}
-                      className="w-full py-2.5 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2"
-                      style={{ backgroundColor: COLORS.success }}>
-                      <CheckCircle2 className="w-4 h-4" /> ተጠናቋል
-                    </button>
-                    <button type="button" onClick={() => handleMarkAppointmentStatus('missed')}
-                      className="w-full py-2.5 bg-red-600 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2">
-                      <AlertTriangle className="w-4 h-4" /> አምልጧል
-                    </button>
-                    <button type="button" onClick={() => handleMarkAppointmentStatus('scheduled')}
-                      className="w-full py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs cursor-pointer">
-                      ወደ መደበኛ ቀጠሮ መልስ
-                    </button>
-                  </div>
-                </motion.div>
-              </div>
-            )}
-          </AnimatePresence>
-        </>,
-        document.body
+          <p className="text-xs text-slate-500 px-1">በዓላትን የሚጨምረው የሲስተም አስተዳዳሪው ነው። እዚህ የሚታዩት ቀናት ቀጠሮዎችን ለማሸጋገር ያገለግላሉ።</p>
+          <HolidaySettings holidays={holidays} onHolidaysChange={onHolidaysChange} editable={false} />
+        </>
       )}
     </div>
   );
-};
+}

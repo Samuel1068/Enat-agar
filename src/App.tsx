@@ -331,6 +331,8 @@ const registerBackgroundSync = async () => {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  // With a saved token, wait for /auth/me before choosing the patient or staff layout.
+  const [sessionChecked, setSessionChecked] = useState(() => !getAuthToken());
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [activeTab, setActiveTab] = useState('registration');
   const [patient, setPatient] = useState<PatientData | null>(() => {
@@ -427,11 +429,7 @@ export default function App() {
       .then(res => {
         if (res.user) {
           setCurrentUser(res.user);
-          if (res.user.role === 'clinician') {
-            setActiveTab('clinician-portal');
-          } else if (res.user.role === 'admin') {
-            setActiveTab('admin-portal');
-          } else {
+          if (res.user.role === 'patient') {
             const p = mapProfileToPatient(res.user, res.profile, patient);
             if (p) {
               setPatient(p);
@@ -442,7 +440,8 @@ export default function App() {
       })
       .catch(() => {
         // Guest mode
-      });
+      })
+      .finally(() => setSessionChecked(true));
   }, []);
 
   const handleLogout = () => {
@@ -668,8 +667,6 @@ export default function App() {
   }, [patient, notifConfig, permissionStatus, holidaysVersion]);
 
   const tabs = [
-    ...(currentUser?.role === 'clinician' ? [{ id: 'clinician-portal', label: 'ባለሙያ ፖርታል', icon: Stethoscope }] : []),
-    ...(currentUser?.role === 'admin' ? [{ id: 'admin-portal', label: 'አስተዳዳሪ', icon: Shield }] : []),
     { id: 'dashboard', label: 'መነሻ', icon: Activity, hidden: currentUser?.role !== 'patient' && !patient },
     { id: 'registration', label: 'ምዝገባ', icon: UserPlus },
     { id: 'tracker', label: 'መከታተያ', icon: Activity },
@@ -685,21 +682,9 @@ export default function App() {
   ].filter(t => !t.hidden);
 
   const renderContent = () => {
-    if (currentUser?.role === 'clinician') {
-      return <ClinicianDashboard currentUser={currentUser} />;
-    }
-    if (currentUser?.role === 'admin') {
-      return <AdminDashboard currentUser={currentUser} />;
-    }
-    // Patient views
+    // Patient views (staff roles render their own portal before reaching here)
     if (activeTab === 'dashboard' && patient) {
       return <PatientDashboard patient={patient} onNavigate={setActiveTab} notificationEnabled={notifConfig.enabled && permissionStatus === 'granted'} />;
-    }
-    if (activeTab === 'clinician-portal') {
-      return currentUser ? <ClinicianDashboard currentUser={currentUser} /> : null;
-    }
-    if (activeTab === 'admin-portal') {
-      return currentUser ? <AdminDashboard currentUser={currentUser} /> : null;
     }
     if (activeTab === 'registration') {
       if (patient) {
@@ -766,6 +751,22 @@ export default function App() {
     );
   };
 
+  // Staff get their own portal layout (sidebar on desktop, role tabs on phones),
+  // separate from the patient app's header, menu and bottom navigation.
+  if (!sessionChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100" role="status" aria-label="Loading">
+        <span className="w-9 h-9 rounded-full border-[3px] border-slate-200 border-t-slate-500 animate-spin" />
+      </div>
+    );
+  }
+  if (currentUser?.role === 'admin') {
+    return <AdminDashboard currentUser={currentUser} onLogout={handleLogout} onUserUpdated={setCurrentUser} />;
+  }
+  if (currentUser?.role === 'clinician') {
+    return <ClinicianDashboard currentUser={currentUser} onLogout={handleLogout} onUserUpdated={setCurrentUser} />;
+  }
+
   return (
     <div data-portal={portalTheme} className="min-h-screen bg-app-bg text-text-dark font-sans pb-24">
       {/* Install Prompt Modal */}
@@ -820,11 +821,7 @@ export default function App() {
         onClose={() => setShowAuthModal(false)}
         onAuthSuccess={async (u) => {
           setCurrentUser(u);
-          if (u.role === 'clinician') {
-            setActiveTab('clinician-portal');
-          } else if (u.role === 'admin') {
-            setActiveTab('admin-portal');
-          } else {
+          if (u.role === 'patient') {
             try {
               const res = await api.getMyPatientProfile();
               const hydrated = mapProfileToPatient(u, res.profile, patient);
@@ -856,7 +853,7 @@ export default function App() {
 
       {/* Header */}
       <header className="sticky top-0 z-50 bg-primary text-white px-3 sm:px-4 py-3 sm:py-3.5 shadow-md">
-        <div className={cn("mx-auto flex items-center justify-between gap-2", ['clinician-portal', 'admin-portal'].includes(activeTab) ? "max-w-4xl" : "max-w-md")}>
+        <div className="mx-auto flex items-center justify-between gap-2 max-w-md">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white/20 rounded-xl flex items-center justify-center shrink-0">
               <Baby className="text-white w-5 h-5 sm:w-6 sm:h-6" />
@@ -919,7 +916,7 @@ export default function App() {
           >
             <div className="grid grid-cols-1 gap-2 flex-grow">
               {tabs
-                .filter((tab) => !['registration', 'reminders', 'tracker', 'quiz', 'clinician-portal', 'admin-portal'].includes(tab.id))
+                .filter((tab) => !['registration', 'reminders', 'tracker', 'quiz'].includes(tab.id))
                 .map((tab) => (
                 <button
                   key={tab.id}
@@ -963,8 +960,8 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className={cn("mx-auto p-4", ['clinician-portal', 'admin-portal'].includes(activeTab) ? "max-w-4xl" : "max-w-md")}>
-        {upcomingAppointment && !['clinician-portal', 'admin-portal'].includes(activeTab) && (
+      <main className="mx-auto p-4 max-w-md">
+        {upcomingAppointment && (
           <motion.div 
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1001,15 +998,7 @@ export default function App() {
       {/* Bottom Navigation */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-border px-2 sm:px-6 py-2.5 flex justify-around items-center gap-1 z-30 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] safe-bottom">
         {tabs
-          .filter((tab) => {
-            if (currentUser?.role === 'clinician') {
-              return ['clinician-portal', 'tracker', 'reminders', 'quiz'].includes(tab.id);
-            }
-            if (currentUser?.role === 'admin') {
-              return ['admin-portal', 'tracker', 'reminders', 'quiz'].includes(tab.id);
-            }
-            return ['registration', 'tracker', 'reminders', 'quiz'].includes(tab.id);
-          })
+          .filter((tab) => ['registration', 'tracker', 'reminders', 'quiz'].includes(tab.id))
           .map((tab) => (
           <button
             key={tab.id}

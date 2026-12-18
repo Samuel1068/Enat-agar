@@ -8,6 +8,7 @@ export interface User {
   specialty?: string;
   facility_name?: string;
   created_at?: string;
+  is_active?: boolean;
 }
 
 export interface PatientData {
@@ -99,8 +100,56 @@ export interface ClinicianPatientSummary {
   blood_type?: string;
   rh_factor?: string;
   risk_notes?: string;
+  emergency_contact?: string;
+  is_active?: boolean;
   assigned_at?: string;
   assignment_notes?: string;
+  appointments?: AppointmentSummary[];
+}
+
+/** Compact visit-status record embedded in staff patient lists. */
+export interface AppointmentSummary {
+  id: number;
+  week: number;
+  status: 'scheduled' | 'completed' | 'missed' | 'rescheduled';
+  missed_reason?: string | null;
+  appointment_date?: string;
+  marked_at?: string | null;
+}
+
+/** Row of GET /api/admin/patients. */
+export interface AdminPatientRow extends ClinicianPatientSummary {
+  created_at?: string;
+  clinicians: { id: number; name: string; facility?: string }[];
+}
+
+/** Row of GET /api/admin/clinicians. */
+export interface AdminClinicianRow {
+  id: number;
+  name: string;
+  phone: string;
+  id_number?: string;
+  specialty?: string;
+  facility_name?: string;
+  created_at?: string;
+  is_active?: boolean;
+  patient_count: number;
+  patients: { id: number; name: string; phone: string; age?: string }[];
+}
+
+export interface AdminAccountRow {
+  id: number;
+  name: string;
+  phone: string;
+  id_number?: string;
+  created_at?: string;
+  is_active?: boolean;
+}
+
+/** A message as listed in the clinician's Messages tab. */
+export interface SentReminder extends ReminderRecord {
+  patient_name?: string;
+  patient_phone?: string;
 }
 
 export interface AdminStats {
@@ -108,4 +157,6 @@ export interface AdminStats {
   totalClinicians: number;
   missedAppointments: number;
   scheduledAppointments: number;
+  completedAppointments?: number;
+  unassignedPatients?: number;
 }

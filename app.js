@@ -2,20 +2,21 @@
 import express from "express";
 import cors from "cors";
 import dotenv2 from "dotenv";
-import path from "path";
+import path2 from "path";
 import fs from "fs";
-import { fileURLToPath } from "url";
+import { fileURLToPath as fileURLToPath2 } from "url";
 
 // server/db.ts
 import pg from "pg";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import path from "path";
+import { fileURLToPath } from "url";
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config({ path: path.resolve(__dirname, ".env") });
 dotenv.config();
-
 var { Pool } = pg;
 var poolConfig = process.env.DATABASE_URL ? {
   connectionString: process.env.DATABASE_URL,
@@ -139,6 +140,7 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
           password_hash: adminPasswordHash,
           name: "System Administrator",
           role: "admin",
+          is_active: true,
           created_at: /* @__PURE__ */ new Date()
         },
         {
@@ -150,6 +152,7 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
           role: "clinician",
           specialty: "Senior Midwife Specialist",
           facility_name: "Tikur Anbessa Hospital",
+          is_active: true,
           created_at: /* @__PURE__ */ new Date()
         },
         {
@@ -160,6 +163,7 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
           name: "Aster Bekele",
           role: "patient",
           age: "26",
+          is_active: true,
           created_at: /* @__PURE__ */ new Date()
         }
       ];
@@ -306,6 +310,7 @@ async function initDatabase() {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;`);
     await seedDefaultAccounts(client, true);
     client.release();
   } catch (err) {
@@ -317,55 +322,25 @@ async function initDatabase() {
   }
 }
 
-// server/routes/auth.ts
-import { Router } from "express";
-import bcrypt2 from "bcryptjs";
-
-// server/utils/jwt.ts
-import crypto from "node:crypto";
-function base64UrlEncode(str) {
-  return Buffer.from(str).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-}
-function base64UrlDecode(str) {
-  let base64 = str.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4) {
-    base64 += "=";
-  }
-  return Buffer.from(base64, "base64").toString("utf8");
-}
-function signJwt(payload, secret, expiresInSeconds = 30 * 24 * 3600) {
-  const header = { alg: "HS256", typ: "JWT" };
-  const now = Math.floor(Date.now() / 1e3);
-  const fullPayload = {
-    ...payload,
-    iat: now,
-    exp: now + expiresInSeconds
-  };
-  const encodedHeader = base64UrlEncode(JSON.stringify(header));
-  const encodedPayload = base64UrlEncode(JSON.stringify(fullPayload));
-  const data = `${encodedHeader}.${encodedPayload}`;
-  const signature = crypto.createHmac("sha256", secret).update(data).digest("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-  return `${data}.${signature}`;
-}
-function verifyJwt(token, secret) {
-  const parts = token.split(".");
-  if (parts.length !== 3) {
-    throw new Error("Invalid JWT format");
-  }
-  const [encodedHeader, encodedPayload, signature] = parts;
-  const data = `${encodedHeader}.${encodedPayload}`;
-  const expectedSignature = crypto.createHmac("sha256", secret).update(data).digest("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-  if (signature !== expectedSignature) {
-    throw new Error("Invalid signature");
-  }
-  const payload = JSON.parse(base64UrlDecode(encodedPayload));
-  if (payload.exp && payload.exp < Math.floor(Date.now() / 1e3)) {
-    throw new Error("Token has expired");
-  }
-  return payload;
-}
-
 // server/dataService.ts
+var APPOINTMENT_SUMMARY_SQL = `(
+  SELECT COALESCE(json_agg(json_build_object(
+    'id', a.id, 'week', a.week, 'status', a.status,
+    'missed_reason', a.missed_reason, 'appointment_date', a.appointment_date,
+    'marked_at', a.marked_at
+  ) ORDER BY a.week), '[]'::json)
+  FROM appointments a WHERE a.patient_id = u.id
+)`;
+function memoryAppointmentSummary(patientId) {
+  return memoryStore.appointments.filter((a) => a.patient_id === patientId).sort((a, b) => a.week - b.week).map((a) => ({
+    id: a.id,
+    week: a.week,
+    status: a.status,
+    missed_reason: a.missed_reason,
+    appointment_date: a.appointment_date,
+    marked_at: a.marked_at
+  }));
+}
 var dataService = {
   // --- USERS ---
   async getUserByPhone(phone) {
@@ -412,6 +387,7 @@ var dataService = {
       age: userData.age || null,
       specialty: userData.specialty || null,
       facility_name: userData.facility_name || null,
+      is_active: true,
       created_at: /* @__PURE__ */ new Date()
     };
     memoryStore.users.push(user);
@@ -506,8 +482,10 @@ var dataService = {
       const res = await pool.query(`
         SELECT u.id, u.name, u.phone, u.age, u.id_number,
                p.lnmp, p.ga_weeks, p.ga_days, p.ga_known_date, p.calculation_method,
-               p.blood_type, p.rh_factor, p.risk_notes,
-               cp.assigned_at, cp.notes as assignment_notes
+               p.blood_type, p.rh_factor, p.risk_notes, p.emergency_contact,
+               u.is_active,
+               cp.assigned_at, cp.notes as assignment_notes,
+               ${APPOINTMENT_SUMMARY_SQL} as appointments
         FROM clinician_patients cp
         JOIN users u ON u.id = cp.patient_id
         LEFT JOIN patient_profiles p ON p.user_id = u.id
@@ -534,8 +512,11 @@ var dataService = {
         blood_type: p?.blood_type,
         rh_factor: p?.rh_factor,
         risk_notes: p?.risk_notes,
+        emergency_contact: p?.emergency_contact,
+        is_active: u?.is_active !== false,
         assigned_at: cp.assigned_at,
-        assignment_notes: cp.notes
+        assignment_notes: cp.notes,
+        appointments: memoryAppointmentSummary(cp.patient_id)
       };
     });
   },
@@ -687,13 +668,106 @@ var dataService = {
     memoryStore.reminders.push(reminder);
     return reminder;
   },
+  async getRemindersSentBy(clinicianId) {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT r.*, u.name as patient_name, u.phone as patient_phone
+        FROM reminders r
+        JOIN users u ON u.id = r.patient_id
+        WHERE r.clinician_id = $1
+        ORDER BY r.created_at DESC
+        LIMIT 500
+      `, [clinicianId]);
+      return res.rows;
+    }
+    return memoryStore.reminders.filter((r) => r.clinician_id === clinicianId).map((r) => {
+      const patient = memoryStore.users.find((u) => u.id === r.patient_id);
+      return { ...r, patient_name: patient?.name, patient_phone: patient?.phone };
+    }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  },
+  // --- ACCOUNT MANAGEMENT ---
+  async isPatientAssignedTo(clinicianId, patientId) {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(
+        "SELECT 1 FROM clinician_patients WHERE clinician_id = $1 AND patient_id = $2 LIMIT 1",
+        [clinicianId, patientId]
+      );
+      return res.rows.length > 0;
+    }
+    return memoryStore.clinician_patients.some((cp) => cp.clinician_id === clinicianId && cp.patient_id === patientId);
+  },
+  async unassignPatient(clinicianId, patientId) {
+    if (isConnectedToPostgres) {
+      await pool.query("DELETE FROM clinician_patients WHERE clinician_id = $1 AND patient_id = $2", [clinicianId, patientId]);
+      return;
+    }
+    memoryStore.clinician_patients = memoryStore.clinician_patients.filter(
+      (cp) => !(cp.clinician_id === clinicianId && cp.patient_id === patientId)
+    );
+  },
+  async unassignPatientFromAll(patientId) {
+    if (isConnectedToPostgres) {
+      await pool.query("DELETE FROM clinician_patients WHERE patient_id = $1", [patientId]);
+      return;
+    }
+    memoryStore.clinician_patients = memoryStore.clinician_patients.filter((cp) => cp.patient_id !== patientId);
+  },
+  async setUserActive(userId, isActive) {
+    if (isConnectedToPostgres) {
+      await pool.query("UPDATE users SET is_active = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1", [userId, isActive]);
+      return;
+    }
+    const user = memoryStore.users.find((u) => u.id === userId);
+    if (user) user.is_active = isActive;
+  },
+  async updatePasswordHash(userId, passwordHash) {
+    if (isConnectedToPostgres) {
+      await pool.query("UPDATE users SET password_hash = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1", [userId, passwordHash]);
+      return;
+    }
+    const user = memoryStore.users.find((u) => u.id === userId);
+    if (user) user.password_hash = passwordHash;
+  },
+  async updateStaffProfile(userId, data) {
+    if (isConnectedToPostgres) {
+      await pool.query(`
+        UPDATE users
+        SET name = COALESCE($2, name),
+            specialty = COALESCE($3, specialty),
+            facility_name = COALESCE($4, facility_name),
+            id_number = COALESCE($5, id_number),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [userId, data.name || null, data.specialty || null, data.facility_name || null, data.id_number || null]);
+      return;
+    }
+    const user = memoryStore.users.find((u) => u.id === userId);
+    if (user) {
+      if (data.name) user.name = data.name;
+      if (data.specialty) user.specialty = data.specialty;
+      if (data.facility_name) user.facility_name = data.facility_name;
+      if (data.id_number) user.id_number = data.id_number;
+    }
+  },
+  async getAllAdmins() {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT id, name, phone, id_number, created_at, is_active
+        FROM users WHERE role = 'admin'
+        ORDER BY name ASC
+      `);
+      return res.rows;
+    }
+    return memoryStore.users.filter((u) => u.role === "admin").map((u) => ({ id: u.id, name: u.name, phone: u.phone, id_number: u.id_number, created_at: u.created_at, is_active: u.is_active !== false }));
+  },
   // --- ADMIN QUERIES ---
   async getAllPatients() {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
-        SELECT u.id, u.name, u.phone, u.age, u.id_number, u.created_at,
+        SELECT u.id, u.name, u.phone, u.age, u.id_number, u.created_at, u.is_active,
                p.lnmp, p.ga_weeks, p.ga_days, p.ga_known_date, p.calculation_method,
-               p.blood_type, p.rh_factor, p.risk_notes,
+               p.blood_type, p.rh_factor, p.risk_notes, p.emergency_contact,
+               ${APPOINTMENT_SUMMARY_SQL} as appointments,
                COALESCE(json_agg(
                  json_build_object('id', c.id, 'name', c.name, 'facility', c.facility_name)
                ) FILTER (WHERE c.id IS NOT NULL), '[]') as clinicians
@@ -722,6 +796,7 @@ var dataService = {
         age: u.age,
         id_number: u.id_number,
         created_at: u.created_at,
+        is_active: u.is_active !== false,
         lnmp: p?.lnmp,
         ga_weeks: p?.ga_weeks,
         ga_days: p?.ga_days,
@@ -730,6 +805,8 @@ var dataService = {
         blood_type: p?.blood_type,
         rh_factor: p?.rh_factor,
         risk_notes: p?.risk_notes,
+        emergency_contact: p?.emergency_contact,
+        appointments: memoryAppointmentSummary(u.id),
         clinicians
       };
     });
@@ -737,8 +814,8 @@ var dataService = {
   async getAllCliniciansWithPatients() {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
-        SELECT c.id, c.name, c.phone, c.specialty, c.facility_name, c.created_at,
-               COUNT(cp.patient_id) as patient_count,
+        SELECT c.id, c.name, c.phone, c.id_number, c.specialty, c.facility_name, c.created_at, c.is_active,
+               COUNT(cp.patient_id)::int as patient_count,
                COALESCE(json_agg(
                  json_build_object(
                    'id', p.id,
@@ -767,6 +844,8 @@ var dataService = {
         id: c.id,
         name: c.name,
         phone: c.phone,
+        id_number: c.id_number,
+        is_active: c.is_active !== false,
         specialty: c.specialty,
         facility_name: c.facility_name,
         created_at: c.created_at,
@@ -781,18 +860,29 @@ var dataService = {
       const totalClinicians = await pool.query("SELECT COUNT(*) FROM users WHERE role = 'clinician'");
       const missedAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'missed'");
       const scheduledAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'scheduled'");
+      const completedAppointments = await pool.query("SELECT COUNT(*) FROM appointments WHERE status = 'completed'");
+      const unassignedPatients = await pool.query(`
+        SELECT COUNT(*) FROM users u
+        WHERE u.role = 'patient' AND NOT EXISTS (SELECT 1 FROM clinician_patients cp WHERE cp.patient_id = u.id)
+      `);
       return {
         totalPatients: parseInt(totalPatients.rows[0].count, 10),
         totalClinicians: parseInt(totalClinicians.rows[0].count, 10),
         missedAppointments: parseInt(missedAppointments.rows[0].count, 10),
-        scheduledAppointments: parseInt(scheduledAppointments.rows[0].count, 10)
+        scheduledAppointments: parseInt(scheduledAppointments.rows[0].count, 10),
+        completedAppointments: parseInt(completedAppointments.rows[0].count, 10),
+        unassignedPatients: parseInt(unassignedPatients.rows[0].count, 10)
       };
     }
     return {
       totalPatients: memoryStore.users.filter((u) => u.role === "patient").length,
       totalClinicians: memoryStore.users.filter((u) => u.role === "clinician").length,
       missedAppointments: memoryStore.appointments.filter((a) => a.status === "missed").length,
-      scheduledAppointments: memoryStore.appointments.filter((a) => a.status === "scheduled").length
+      scheduledAppointments: memoryStore.appointments.filter((a) => a.status === "scheduled").length,
+      completedAppointments: memoryStore.appointments.filter((a) => a.status === "completed").length,
+      unassignedPatients: memoryStore.users.filter(
+        (u) => u.role === "patient" && !memoryStore.clinician_patients.some((cp) => cp.patient_id === u.id)
+      ).length
     };
   },
   // --- CUSTOM HOLIDAYS ---
@@ -848,23 +938,81 @@ var dataService = {
   }
 };
 
+// server/routes/auth.ts
+import { Router } from "express";
+import bcrypt2 from "bcryptjs";
+
+// server/utils/jwt.ts
+import crypto from "node:crypto";
+function base64UrlEncode(str) {
+  return Buffer.from(str).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function base64UrlDecode(str) {
+  let base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (base64.length % 4) {
+    base64 += "=";
+  }
+  return Buffer.from(base64, "base64").toString("utf8");
+}
+function signJwt(payload, secret, expiresInSeconds = 30 * 24 * 3600) {
+  const header = { alg: "HS256", typ: "JWT" };
+  const now = Math.floor(Date.now() / 1e3);
+  const fullPayload = {
+    ...payload,
+    iat: now,
+    exp: now + expiresInSeconds
+  };
+  const encodedHeader = base64UrlEncode(JSON.stringify(header));
+  const encodedPayload = base64UrlEncode(JSON.stringify(fullPayload));
+  const data = `${encodedHeader}.${encodedPayload}`;
+  const signature = crypto.createHmac("sha256", secret).update(data).digest("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return `${data}.${signature}`;
+}
+function verifyJwt(token, secret) {
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid JWT format");
+  }
+  const [encodedHeader, encodedPayload, signature] = parts;
+  const data = `${encodedHeader}.${encodedPayload}`;
+  const expectedSignature = crypto.createHmac("sha256", secret).update(data).digest("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  if (signature !== expectedSignature) {
+    throw new Error("Invalid signature");
+  }
+  const payload = JSON.parse(base64UrlDecode(encodedPayload));
+  if (payload.exp && payload.exp < Math.floor(Date.now() / 1e3)) {
+    throw new Error("Token has expired");
+  }
+  return payload;
+}
+
 // server/middleware/auth.ts
 var JWT_SECRET = process.env.JWT_SECRET || "enatagar_secret_maternal_jwt_2025_secure";
-function authenticateToken(req, res, next) {
+async function authenticateToken(req, res, next) {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
   if (!token) {
     res.status(401).json({ error: "Access token required. Please log in." });
     return;
   }
+  let decoded;
   try {
-    const decoded = verifyJwt(token, JWT_SECRET);
-    req.user = decoded;
-    next();
+    decoded = verifyJwt(token, JWT_SECRET);
   } catch (err) {
     res.status(403).json({ error: "Invalid or expired token." });
     return;
   }
+  try {
+    const user = await dataService.getUserById(decoded.id);
+    if (!user || user.is_active === false) {
+      res.status(403).json({ error: "\u12ED\u1205 \u12A0\u12AB\u12CD\u1295\u1275 \u1273\u130D\u12F7\u120D (This account has been deactivated)." });
+      return;
+    }
+  } catch (err) {
+    console.warn("Auth active-check skipped:", err.message);
+  }
+  req.user = decoded;
+  next();
 }
 function requireRole(...roles) {
   return (req, res, next) => {
@@ -955,6 +1103,10 @@ router.post("/login", async (req, res) => {
       res.status(401).json({ error: "\u1235\u120D\u12AD \u1241\u1325\u122D \u12C8\u12ED\u121D \u12E8\u12ED\u1208\u134D \u1243\u120D \u12E8\u1270\u1233\u1233\u1270 \u1290\u12CD (Invalid phone or password)." });
       return;
     }
+    if (user.is_active === false) {
+      res.status(403).json({ error: "\u12ED\u1205 \u12A0\u12AB\u12CD\u1295\u1275 \u1273\u130D\u12F7\u120D\u1364 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CD\u1295 \u12EB\u1290\u130B\u130D\u1229 (This account has been deactivated. Contact the administrator)." });
+      return;
+    }
     const token = signJwt(
       { id: user.id, phone: user.phone, role: user.role, name: user.name },
       JWT_SECRET
@@ -1005,6 +1157,65 @@ router.get("/me", authenticateToken, async (req, res) => {
   } catch (err) {
     console.error("Auth /me error:", err);
     res.status(500).json({ error: "Server error" });
+  }
+});
+router.put("/password", authenticateToken, async (req, res) => {
+  try {
+    const { current_password, new_password } = req.body;
+    if (!current_password || !new_password) {
+      res.status(400).json({ error: "\u12E8\u12A0\u1201\u1291\u1295 \u12A5\u1293 \u12A0\u12F2\u1231\u1295 \u12E8\u12ED\u1208\u134D \u1243\u120D \u12EB\u1235\u1308\u1261 (Current and new password are required)." });
+      return;
+    }
+    if (String(new_password).length < 6) {
+      res.status(400).json({ error: "\u12A0\u12F2\u1231 \u12E8\u12ED\u1208\u134D \u1243\u120D \u1262\u12EB\u1295\u1235 6 \u134A\u12F0\u120D \u1218\u1206\u1295 \u12A0\u1208\u1260\u1275 (New password must be at least 6 characters)." });
+      return;
+    }
+    const user = await dataService.getUserById(req.user.id);
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    const isMatch = await bcrypt2.compare(String(current_password), user.password_hash);
+    if (!isMatch) {
+      res.status(401).json({ error: "\u12E8\u12A0\u1201\u1291 \u12E8\u12ED\u1208\u134D \u1243\u120D \u12E8\u1270\u1233\u1233\u1270 \u1290\u12CD (Current password is incorrect)." });
+      return;
+    }
+    await dataService.updatePasswordHash(user.id, await bcrypt2.hash(String(new_password), 10));
+    res.json({ message: "\u12E8\u12ED\u1208\u134D \u1243\u120D \u1270\u1240\u12ED\u122F\u120D (Password changed successfully)" });
+  } catch (err) {
+    console.error("Change password error:", err);
+    res.status(500).json({ error: "Failed to change password" });
+  }
+});
+router.put("/profile", authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role === "patient") {
+      res.status(403).json({ error: "Patients update their profile from the patient app" });
+      return;
+    }
+    const { name, specialty, facility_name } = req.body;
+    await dataService.updateStaffProfile(req.user.id, {
+      name: name ? String(name).trim() : void 0,
+      specialty: specialty ? String(specialty).trim() : void 0,
+      facility_name: facility_name ? String(facility_name).trim() : void 0
+    });
+    const user = await dataService.getUserById(req.user.id);
+    res.json({
+      message: "Profile updated",
+      user: {
+        id: user.id,
+        phone: user.phone,
+        id_number: user.id_number,
+        name: user.name,
+        role: user.role,
+        age: user.age,
+        specialty: user.specialty,
+        facility_name: user.facility_name
+      }
+    });
+  } catch (err) {
+    console.error("Update profile error:", err);
+    res.status(500).json({ error: "Failed to update profile" });
   }
 });
 var auth_default = router;
@@ -1069,9 +1280,77 @@ var patients_default = router2;
 // server/routes/clinicians.ts
 import { Router as Router3 } from "express";
 import bcrypt3 from "bcryptjs";
+
+// server/utils/password.ts
+import { randomInt } from "crypto";
+var ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+function generateTempPassword(length = 8) {
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += ALPHABET[randomInt(ALPHABET.length)];
+  }
+  return out;
+}
+
+// server/routes/clinicians.ts
 var router3 = Router3();
 router3.use(authenticateToken);
 router3.use(requireRole("clinician", "admin"));
+async function ensurePatientAccess(req, res) {
+  const patientId = parseInt(req.params.id, 10);
+  if (isNaN(patientId)) {
+    res.status(400).json({ error: "Invalid patient ID" });
+    return null;
+  }
+  if (req.user.role === "admin") return patientId;
+  const allowed = await dataService.isPatientAssignedTo(req.user.id, patientId);
+  if (!allowed) {
+    res.status(403).json({ error: "\u12ED\u1205 \u1273\u12AB\u121A \u1260\u12A5\u122D\u1235\u12CE \u12DD\u122D\u12DD\u122D \u12CD\u1235\u1325 \u12E8\u1208\u121D (This patient is not on your care list)." });
+    return null;
+  }
+  return patientId;
+}
+router3.get("/reminders", async (req, res) => {
+  try {
+    const reminders = await dataService.getRemindersSentBy(req.user.id);
+    res.json({ reminders });
+  } catch (err) {
+    console.error("Clinician list reminders error:", err);
+    res.status(500).json({ error: "Failed to retrieve messages" });
+  }
+});
+router3.post("/reminders/bulk", async (req, res) => {
+  try {
+    const { patient_ids, title, message, reminder_type, due_date } = req.body;
+    if (!Array.isArray(patient_ids) || patient_ids.length === 0 || !title || !message) {
+      res.status(400).json({ error: "\u1273\u12AB\u121A\u12CE\u127D\u1363 \u122D\u12D5\u1235 \u12A5\u1293 \u1218\u120D\u12D5\u12AD\u1275 \u12EB\u1235\u1348\u120D\u130B\u1209 (Patients, title and message are required)" });
+      return;
+    }
+    const ids = [...new Set(patient_ids.map((id) => parseInt(id, 10)).filter((id) => !isNaN(id)))];
+    const sent = [];
+    const skipped = [];
+    for (const patientId of ids) {
+      const allowed = req.user.role === "admin" || await dataService.isPatientAssignedTo(req.user.id, patientId);
+      if (!allowed) {
+        skipped.push(patientId);
+        continue;
+      }
+      await dataService.createReminder({
+        patient_id: patientId,
+        clinician_id: req.user.id,
+        title: String(title).trim(),
+        message: String(message).trim(),
+        reminder_type: reminder_type || "general",
+        due_date
+      });
+      sent.push(patientId);
+    }
+    res.status(201).json({ message: `Sent to ${sent.length} patient(s)`, sent, skipped });
+  } catch (err) {
+    console.error("Bulk reminder error:", err);
+    res.status(500).json({ error: "Failed to send messages" });
+  }
+});
 router3.get("/patients", async (req, res) => {
   try {
     const clinicianId = req.user.id;
@@ -1127,7 +1406,7 @@ router3.post("/patients/add-by-credentials", async (req, res) => {
 router3.post("/patients/register-new", async (req, res) => {
   try {
     const clinicianId = req.user.id;
-    const { phone, name, age, id_number, password, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, notes } = req.body;
+    const { phone, name, age, id_number, password, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, notes } = req.body;
     if (!phone || !name) {
       res.status(400).json({ error: "\u1235\u120D\u12AD \u1241\u1325\u122D \u12A5\u1293 \u1235\u121D \u12EB\u1235\u1348\u120D\u130B\u120D (Phone and name are required)" });
       return;
@@ -1138,7 +1417,7 @@ router3.post("/patients/register-new", async (req, res) => {
       res.status(400).json({ error: "\u12ED\u1205 \u1235\u120D\u12AD \u1241\u1325\u122D \u1240\u12F5\u121E\u12CD\u1291 \u1270\u1218\u12DD\u130D\u1267\u120D (Phone number is already registered)" });
       return;
     }
-    const rawPassword = password || process.env.DEMO_PATIENT_PASSWORD?.trim() || "patient123";
+    const rawPassword = password ? String(password) : generateTempPassword();
     const password_hash = await bcrypt3.hash(rawPassword, 10);
     const newUser = await dataService.createUser({
       phone: cleanPhone,
@@ -1156,7 +1435,8 @@ router3.post("/patients/register-new", async (req, res) => {
       calculation_method: calculation_method || "lnmp",
       blood_type,
       rh_factor,
-      risk_notes
+      risk_notes,
+      emergency_contact
     });
     await dataService.assignPatientToClinician(clinicianId, newUser.id, notes || "Registered by clinician");
     res.status(201).json({
@@ -1177,7 +1457,8 @@ router3.post("/patients/register-new", async (req, res) => {
 });
 router3.get("/patients/:id", async (req, res) => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const profile = await dataService.getPatientProfile(patientId);
     if (!profile) {
       res.status(404).json({ error: "Patient not found" });
@@ -1197,8 +1478,9 @@ router3.get("/patients/:id", async (req, res) => {
 });
 router3.put("/patients/:id", async (req, res) => {
   try {
-    const patientId = parseInt(req.params.id, 10);
-    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, notes } = req.body;
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
+    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, notes } = req.body;
     const updatedProfile = await dataService.upsertPatientProfile(patientId, {
       lnmp,
       ga_weeks: ga_weeks !== void 0 ? parseInt(ga_weeks, 10) : void 0,
@@ -1207,9 +1489,10 @@ router3.put("/patients/:id", async (req, res) => {
       calculation_method,
       blood_type,
       rh_factor,
-      risk_notes
+      risk_notes,
+      emergency_contact
     });
-    if (notes) {
+    if (notes && req.user.role === "clinician") {
       await dataService.assignPatientToClinician(req.user.id, patientId, notes);
     }
     res.json({
@@ -1223,7 +1506,8 @@ router3.put("/patients/:id", async (req, res) => {
 });
 router3.post("/patients/:id/appointment-status", async (req, res) => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const clinicianId = req.user.id;
     const { appointmentId, week, appointmentDate, description, status, missedReason, notes } = req.body;
     if (!status) {
@@ -1262,7 +1546,8 @@ router3.post("/patients/:id/appointment-status", async (req, res) => {
 });
 router3.post("/patients/:id/send-reminder", async (req, res) => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const clinicianId = req.user.id;
     const { title, message, reminder_type, due_date } = req.body;
     if (!title || !message) {
@@ -1324,17 +1609,18 @@ router4.get("/clinicians", async (req, res) => {
 router4.post("/clinicians", async (req, res) => {
   try {
     const { phone, id_number, password, name, specialty, facility_name } = req.body;
-    if (!phone || !password || !name) {
-      res.status(400).json({ error: "Phone, password, and name are required" });
+    if (!phone || !name) {
+      res.status(400).json({ error: "\u1235\u120D\u12AD \u1241\u1325\u122D \u12A5\u1293 \u1235\u121D \u12EB\u1235\u1348\u120D\u130B\u120D (Phone and name are required)" });
       return;
     }
-    const cleanPhone = phone.trim();
+    const cleanPhone = String(phone).trim();
     const existing = await dataService.getUserByPhone(cleanPhone);
     if (existing) {
       res.status(400).json({ error: "This phone number is already registered" });
       return;
     }
-    const password_hash = await bcrypt4.hash(password, 10);
+    const rawPassword = password ? String(password) : generateTempPassword();
+    const password_hash = await bcrypt4.hash(rawPassword, 10);
     const newClinician = await dataService.createUser({
       phone: cleanPhone,
       id_number: id_number ? id_number.trim() : void 0,
@@ -1353,11 +1639,219 @@ router4.post("/clinicians", async (req, res) => {
         specialty: newClinician.specialty,
         facility_name: newClinician.facility_name,
         created_at: newClinician.created_at
-      }
+      },
+      tempPassword: password ? void 0 : rawPassword
     });
   } catch (err) {
     console.error("Admin create clinician error:", err);
     res.status(500).json({ error: "Failed to create clinician account" });
+  }
+});
+router4.get("/admins", async (_req, res) => {
+  try {
+    const admins = await dataService.getAllAdmins();
+    res.json({ admins });
+  } catch (err) {
+    console.error("Admin get admins error:", err);
+    res.status(500).json({ error: "Failed to retrieve administrators" });
+  }
+});
+router4.post("/admins", async (req, res) => {
+  try {
+    const { phone, id_number, password, name } = req.body;
+    if (!phone || !name) {
+      res.status(400).json({ error: "\u1235\u120D\u12AD \u1241\u1325\u122D \u12A5\u1293 \u1235\u121D \u12EB\u1235\u1348\u120D\u130B\u120D (Phone and name are required)" });
+      return;
+    }
+    const cleanPhone = String(phone).trim();
+    if (await dataService.getUserByPhone(cleanPhone)) {
+      res.status(400).json({ error: "\u12ED\u1205 \u1235\u120D\u12AD \u1241\u1325\u122D \u1240\u12F5\u121E\u12CD\u1291 \u1270\u1218\u12DD\u130D\u1267\u120D (This phone number is already registered)" });
+      return;
+    }
+    const rawPassword = password ? String(password) : generateTempPassword();
+    const admin = await dataService.createUser({
+      phone: cleanPhone,
+      id_number: id_number ? String(id_number).trim() : void 0,
+      password_hash: await bcrypt4.hash(rawPassword, 10),
+      name: String(name).trim(),
+      role: "admin"
+    });
+    res.status(201).json({
+      message: "Administrator account created",
+      admin: { id: admin.id, name: admin.name, phone: admin.phone, created_at: admin.created_at },
+      tempPassword: password ? void 0 : rawPassword
+    });
+  } catch (err) {
+    console.error("Admin create admin error:", err);
+    res.status(500).json({ error: "Failed to create administrator" });
+  }
+});
+router4.post("/patients", async (req, res) => {
+  try {
+    const {
+      phone,
+      name,
+      age,
+      id_number,
+      password,
+      lnmp,
+      ga_weeks,
+      ga_days,
+      ga_known_date,
+      calculation_method,
+      blood_type,
+      rh_factor,
+      risk_notes,
+      emergency_contact,
+      clinician_id
+    } = req.body;
+    if (!phone || !name) {
+      res.status(400).json({ error: "\u1235\u120D\u12AD \u1241\u1325\u122D \u12A5\u1293 \u1235\u121D \u12EB\u1235\u1348\u120D\u130B\u120D (Phone and name are required)" });
+      return;
+    }
+    const cleanPhone = String(phone).trim();
+    if (await dataService.getUserByPhone(cleanPhone)) {
+      res.status(400).json({ error: "\u12ED\u1205 \u1235\u120D\u12AD \u1241\u1325\u122D \u1240\u12F5\u121E\u12CD\u1291 \u1270\u1218\u12DD\u130D\u1267\u120D (This phone number is already registered)" });
+      return;
+    }
+    let clinicianId = null;
+    if (clinician_id) {
+      clinicianId = parseInt(clinician_id, 10);
+      const clinician = await dataService.getUserById(clinicianId);
+      if (!clinician || clinician.role !== "clinician") {
+        res.status(400).json({ error: "\u12E8\u1270\u1218\u1228\u1320\u12CD \u1263\u1208\u1219\u12EB \u12A0\u120D\u1270\u1308\u1298\u121D (Selected clinician not found)" });
+        return;
+      }
+    }
+    const rawPassword = password ? String(password) : generateTempPassword();
+    const newUser = await dataService.createUser({
+      phone: cleanPhone,
+      id_number: id_number ? String(id_number).trim() : void 0,
+      password_hash: await bcrypt4.hash(rawPassword, 10),
+      name: String(name).trim(),
+      role: "patient",
+      age: age ? String(age) : void 0
+    });
+    await dataService.upsertPatientProfile(newUser.id, {
+      lnmp,
+      ga_weeks: ga_weeks !== void 0 && ga_weeks !== "" ? parseInt(ga_weeks, 10) : void 0,
+      ga_days: ga_days !== void 0 && ga_days !== "" ? parseInt(ga_days, 10) : void 0,
+      ga_known_date,
+      calculation_method: calculation_method === "ga" ? "ga" : "lnmp",
+      blood_type,
+      rh_factor,
+      risk_notes,
+      emergency_contact
+    });
+    if (clinicianId) {
+      await dataService.assignPatientToClinician(clinicianId, newUser.id, "Registered by administrator");
+    }
+    res.status(201).json({
+      message: "Patient registered successfully",
+      patient: { id: newUser.id, name: newUser.name, phone: newUser.phone },
+      tempPassword: password ? void 0 : rawPassword
+    });
+  } catch (err) {
+    console.error("Admin register patient error:", err);
+    res.status(500).json({ error: "Failed to register patient" });
+  }
+});
+router4.post("/assignments", async (req, res) => {
+  try {
+    const patientId = parseInt(req.body.patient_id, 10);
+    const clinicianId = parseInt(req.body.clinician_id, 10);
+    if (isNaN(patientId) || isNaN(clinicianId)) {
+      res.status(400).json({ error: "Patient and clinician are required" });
+      return;
+    }
+    const [patient, clinician] = await Promise.all([
+      dataService.getUserById(patientId),
+      dataService.getUserById(clinicianId)
+    ]);
+    if (!patient || patient.role !== "patient") {
+      res.status(404).json({ error: "Patient not found" });
+      return;
+    }
+    if (!clinician || clinician.role !== "clinician") {
+      res.status(404).json({ error: "Clinician not found" });
+      return;
+    }
+    if (req.body.move) {
+      await dataService.unassignPatientFromAll(patientId);
+    }
+    const assignment = await dataService.assignPatientToClinician(
+      clinicianId,
+      patientId,
+      req.body.notes ? String(req.body.notes) : "Assigned by administrator"
+    );
+    res.status(201).json({ message: "Patient assigned", assignment });
+  } catch (err) {
+    console.error("Admin assign patient error:", err);
+    res.status(500).json({ error: "Failed to assign patient" });
+  }
+});
+router4.delete("/assignments/:clinicianId/:patientId", async (req, res) => {
+  try {
+    const clinicianId = parseInt(req.params.clinicianId, 10);
+    const patientId = parseInt(req.params.patientId, 10);
+    if (isNaN(clinicianId) || isNaN(patientId)) {
+      res.status(400).json({ error: "Invalid IDs" });
+      return;
+    }
+    await dataService.unassignPatient(clinicianId, patientId);
+    res.json({ message: "Assignment removed" });
+  } catch (err) {
+    console.error("Admin unassign error:", err);
+    res.status(500).json({ error: "Failed to remove assignment" });
+  }
+});
+router4.patch("/users/:id/status", async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id, 10);
+    if (isNaN(userId)) {
+      res.status(400).json({ error: "Invalid user ID" });
+      return;
+    }
+    if (userId === req.user.id) {
+      res.status(400).json({ error: "\u12E8\u122B\u1235\u12CE\u1295 \u12A0\u12AB\u12CD\u1295\u1275 \u121B\u1308\u12F5 \u12A0\u12ED\u127D\u1209\u121D (You cannot deactivate your own account)" });
+      return;
+    }
+    const user = await dataService.getUserById(userId);
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    const isActive = req.body.is_active !== false;
+    await dataService.setUserActive(userId, isActive);
+    res.json({ message: isActive ? "Account activated" : "Account deactivated", is_active: isActive });
+  } catch (err) {
+    console.error("Admin set status error:", err);
+    res.status(500).json({ error: "Failed to update account status" });
+  }
+});
+router4.post("/users/:id/reset-password", async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id, 10);
+    if (isNaN(userId)) {
+      res.status(400).json({ error: "Invalid user ID" });
+      return;
+    }
+    const user = await dataService.getUserById(userId);
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    const custom = req.body.password ? String(req.body.password) : "";
+    if (custom && custom.length < 6) {
+      res.status(400).json({ error: "\u12E8\u12ED\u1208\u134D \u1243\u120D \u1262\u12EB\u1295\u1235 6 \u134A\u12F0\u120D \u1218\u1206\u1295 \u12A0\u1208\u1260\u1275 (Password must be at least 6 characters)" });
+      return;
+    }
+    const rawPassword = custom || generateTempPassword();
+    await dataService.updatePasswordHash(userId, await bcrypt4.hash(rawPassword, 10));
+    res.json({ message: "Password reset", tempPassword: custom ? void 0 : rawPassword });
+  } catch (err) {
+    console.error("Admin reset password error:", err);
+    res.status(500).json({ error: "Failed to reset password" });
   }
 });
 router4.get("/holidays", async (_req, res) => {
@@ -1415,6 +1909,8 @@ process.on("uncaughtException", (err) => {
 process.on("unhandledRejection", (reason) => {
   console.error("\u26A0\uFE0F [Process Unhandled Rejection]:", reason);
 });
+var __filename2 = fileURLToPath2(import.meta.url);
+var __dirname2 = path2.dirname(__filename2);
 var app = express();
 var PORT = process.env.PORT || 5e3;
 app.use(cors({
@@ -1447,7 +1943,6 @@ var handleHealth = async (req, res) => {
       console.warn("On-demand database init error:", err.message);
     }
   }
-
   res.json({
     status: "ok",
     appName: "Enat Agar Fullstack Maternal Health Platform",
@@ -1479,15 +1974,15 @@ app.use("/api/*", (req, res) => {
   res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
 });
 var candidateDistDirs = [
-  path.resolve(process.cwd(), "dist"),
-  path.resolve(__dirname, "dist"),
-  path.resolve(__dirname, "./dist"),
-  path.resolve(__dirname, "../dist"),
-  path.resolve(process.cwd(), "../dist")
+  path2.resolve(process.cwd(), "dist"),
+  path2.resolve(__dirname2, "dist"),
+  path2.resolve(__dirname2, "./dist"),
+  path2.resolve(__dirname2, "../dist"),
+  path2.resolve(process.cwd(), "../dist")
 ];
 app.get("/favicon.ico", (req, res) => {
   for (const base of candidateDistDirs) {
-    const iconPath = path.join(base, "icon.svg");
+    const iconPath = path2.join(base, "icon.svg");
     if (fs.existsSync(iconPath)) {
       return res.sendFile(iconPath);
     }
@@ -1497,7 +1992,7 @@ app.get("/favicon.ico", (req, res) => {
 candidateDistDirs.forEach((dir) => {
   if (fs.existsSync(dir)) {
     app.use(express.static(dir));
-    const assetsDir = path.join(dir, "assets");
+    const assetsDir = path2.join(dir, "assets");
     if (fs.existsSync(assetsDir)) {
       app.use("/assets", express.static(assetsDir));
       app.use(express.static(assetsDir));
@@ -1508,36 +2003,36 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api")) {
     return next();
   }
-  const basename = path.basename(req.path);
+  const basename = path2.basename(req.path);
   for (const base of candidateDistDirs) {
     if (!fs.existsSync(base)) continue;
-    const directPath = path.join(base, req.path);
+    const directPath = path2.join(base, req.path);
     if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
       return res.sendFile(directPath);
     }
-    const inAssetsPath = path.join(base, "assets", req.path);
+    const inAssetsPath = path2.join(base, "assets", req.path);
     if (fs.existsSync(inAssetsPath) && fs.statSync(inAssetsPath).isFile()) {
       return res.sendFile(inAssetsPath);
     }
-    const byBasename = path.join(base, "assets", basename);
+    const byBasename = path2.join(base, "assets", basename);
     if (fs.existsSync(byBasename) && fs.statSync(byBasename).isFile()) {
       return res.sendFile(byBasename);
     }
     if (basename.startsWith("index-") && basename.endsWith(".js")) {
-      const assetsDir = path.join(base, "assets");
+      const assetsDir = path2.join(base, "assets");
       if (fs.existsSync(assetsDir)) {
         const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.startsWith("index-") && f.endsWith(".js"));
         if (jsFiles.length > 0) {
-          return res.sendFile(path.join(assetsDir, jsFiles[0]));
+          return res.sendFile(path2.join(assetsDir, jsFiles[0]));
         }
       }
     }
     if (basename.startsWith("index-") && basename.endsWith(".css")) {
-      const assetsDir = path.join(base, "assets");
+      const assetsDir = path2.join(base, "assets");
       if (fs.existsSync(assetsDir)) {
         const cssFiles = fs.readdirSync(assetsDir).filter((f) => f.startsWith("index-") && f.endsWith(".css"));
         if (cssFiles.length > 0) {
-          return res.sendFile(path.join(assetsDir, cssFiles[0]));
+          return res.sendFile(path2.join(assetsDir, cssFiles[0]));
         }
       }
     }
@@ -1549,7 +2044,7 @@ app.get("*", (req, res, next) => {
     return next();
   }
   for (const base of candidateDistDirs) {
-    const htmlFile = path.join(base, "index.html");
+    const htmlFile = path2.join(base, "index.html");
     if (fs.existsSync(htmlFile)) {
       return res.sendFile(htmlFile);
     }
