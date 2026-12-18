@@ -7,8 +7,7 @@ import { api } from '../../api';
 import type { AdminClinicianRow, AppointmentRecord, ReminderRecord } from '../../types';
 import { EthiopianDatePicker } from '../EthiopianDatePicker';
 import {
-  MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, formatDual, getPatientInsight, relativeDayLabel,
-  missedReasonLabel
+  MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, formatDual, getPatientInsight, relativeDayLabel
 } from '../../lib/staff';
 import { formatECEn } from '../../lib/ethiopian-calendar';
 import { cn } from '../../lib/utils';
@@ -172,7 +171,7 @@ function VisitsCard({ patientId, patientName, insight, onChanged }: {
                   {v.isShifted && <Badge tone="info">Shifted</Badge>}
                 </div>
                 <p className="text-xs text-slate-700 mt-1">{formatDual(v.date, true)}</p>
-                {v.record?.missed_reason && <p className="text-[11px] text-red-600 mt-0.5">Reason: {missedReasonLabel(v.record.missed_reason)}</p>}
+                {v.record?.missed_reason && <p className="text-[11px] text-red-600 mt-0.5">Reason: {v.record.missed_reason}</p>}
               </div>
               <VisitActions patientId={patientId} patientName={patientName} visit={v} onChanged={onChanged} compact />
             </li>

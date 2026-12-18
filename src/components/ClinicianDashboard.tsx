@@ -9,8 +9,7 @@ import type { ClinicianPatientSummary, CustomHoliday, SentReminder, User } from 
 import { formatECEn, getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
 import {
   MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, PatientInsight, VisitInfo, WEEKDAYS, daysUntil, formatDual,
-  getPatientInsight, matchesSearch, relativeDayLabel,
-  missedReasonLabel
+  getPatientInsight, matchesSearch, relativeDayLabel
 } from '../lib/staff';
 import { downloadCsv, dateStamp } from '../lib/export';
 import { cn } from '../lib/utils';
@@ -296,7 +295,7 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
                         <p className="text-[11px] text-red-600 truncate">
-                          {missed ? `Missed week ${missed.week}${missed.record?.missed_reason ? ` — ${missedReasonLabel(missed.record.missed_reason)}` : ''}` : overdue ? `Week ${overdue.week} (${relativeDayLabel(overdue.date)}) — unconfirmed` : ''}
+                          {missed ? `Missed week ${missed.week}${missed.record?.missed_reason ? ` — ${missed.record.missed_reason}` : ''}` : overdue ? `Week ${overdue.week} (${relativeDayLabel(overdue.date)}) — unconfirmed` : ''}
                         </p>
                       </div>
                     </button>
@@ -555,7 +554,7 @@ function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entr
                             {visit.isShifted && <Badge tone="info">Shifted</Badge>}
                             {entry.insight.isHighRisk && <Badge tone="warning">High risk</Badge>}
                           </span>
-                          {visit.record?.missed_reason && <span className="block text-[11px] text-red-600 mt-0.5 truncate">{missedReasonLabel(visit.record.missed_reason)}</span>}
+                          {visit.record?.missed_reason && <span className="block text-[11px] text-red-600 mt-0.5 truncate">{visit.record.missed_reason}</span>}
                         </span>
                       </button>
                       {mode === 'action' && (

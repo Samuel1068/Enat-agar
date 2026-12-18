@@ -4,7 +4,7 @@ import { api } from '../../api';
 import type { CustomHoliday } from '../../types';
 import { EthiopianDatePicker } from '../EthiopianDatePicker';
 import { formatLocalYMD, fromEC, parseLocalYMD, setCustomHolidays, toEC } from '../../lib/ethiopian-calendar';
-import { BUILT_IN_HOLIDAYS, PRESET_HOLIDAYS, currentEthiopianYear, holidayDisplayName, presetYMD } from '../../lib/holidays';
+import { BUILT_IN_HOLIDAYS, PRESET_HOLIDAYS, currentEthiopianYear, presetYMD } from '../../lib/holidays';
 import { daysUntil, formatDual, relativeDayLabel } from '../../lib/staff';
 import { cn } from '../../lib/utils';
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Segmented, useInputClass, useStaffTheme, useToast } from './ui';
@@ -101,7 +101,7 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
   };
 
   const remove = async (h: CustomHoliday) => {
-    if (!h.id || !window.confirm(`Delete "${holidayDisplayName(h.name)}"?`)) return;
+    if (!h.id || !window.confirm(`Delete "${h.name}"?`)) return;
     try {
       await api.deleteHoliday(h.id);
       await refresh();
@@ -161,7 +161,7 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
                 <li key={h.id || h.holiday_date} className={cn('px-4 py-3 flex items-center gap-3', daysUntil(parseLocalYMD(h.holiday_date)) < 0 && 'opacity-60')}>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold text-slate-900 truncate">{holidayDisplayName(h.name)}</span>
+                      <span className="text-sm font-bold text-slate-900 truncate">{h.name}</span>
                       <Badge tone="accent">{h.calendar_type === 'gregorian' ? 'GC' : 'EC'}</Badge>
                     </div>
                     {dateCell(h.holiday_date.slice(0, 10))}

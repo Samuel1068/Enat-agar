@@ -256,15 +256,3 @@ export const MESSAGE_TEMPLATES: { key: string; label: string; type: MessageType;
 
 export const MISSED_REASONS = ['No transport', 'Illness', 'Forgot', 'Moved away', 'Family matter'];
 
-/** Reasons saved before the staff portals switched to English. */
-const LEGACY_MISSED_REASONS: Record<string, string> = {
-  'የትራንስፖርት እጥረት': 'No transport',
-  'ህመም': 'Illness',
-  'ረስታለች': 'Forgot',
-  'ቦታ ቀይራለች': 'Moved away',
-  'የቤተሰብ ጉዳይ': 'Family matter'
-};
-/** Show a saved missed-visit reason in English when it is one of the old Amharic presets. */
-export function missedReasonLabel(reason: string): string {
-  return LEGACY_MISSED_REASONS[reason] ?? reason;
-}

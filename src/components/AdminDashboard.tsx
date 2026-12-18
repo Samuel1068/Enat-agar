@@ -6,8 +6,8 @@ import {
 import { api } from '../api';
 import type { AdminAccountRow, AdminClinicianRow, AdminPatientRow, AdminStats, CustomHoliday, User } from '../types';
 import { getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
-import { BUILT_IN_HOLIDAYS, currentEthiopianYear, holidayDisplayName, presetYMD } from '../lib/holidays';
-import { PatientInsight, daysUntil, formatDual, getPatientInsight, matchesSearch, missedReasonLabel, relativeDayLabel } from '../lib/staff';
+import { BUILT_IN_HOLIDAYS, currentEthiopianYear, presetYMD } from '../lib/holidays';
+import { PatientInsight, daysUntil, formatDual, getPatientInsight, matchesSearch, relativeDayLabel } from '../lib/staff';
 import { downloadCsv, dateStamp } from '../lib/export';
 import { parseLocalYMD } from '../lib/ethiopian-calendar';
 import { cn } from '../lib/utils';
@@ -284,7 +284,7 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
   const upcomingHolidays = useMemo(() => {
     const year = currentEthiopianYear();
     const all = [
-      ...holidays.map(h => ({ name: holidayDisplayName(h.name), date: parseLocalYMD(h.holiday_date) })),
+      ...holidays.map(h => ({ name: h.name, date: parseLocalYMD(h.holiday_date) })),
       ...[year, year + 1].flatMap(y => BUILT_IN_HOLIDAYS.map(b => ({ name: b.english, date: parseLocalYMD(presetYMD(b, y)!) })))
     ];
     return all.filter(h => daysUntil(h.date) >= 0).sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, 4);
@@ -422,7 +422,7 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
 
 function followUpReason(insight: PatientInsight): string {
   const lastMissed = insight.missed[insight.missed.length - 1];
-  if (lastMissed) return `Missed week ${lastMissed.week}${lastMissed.record?.missed_reason ? ` — ${missedReasonLabel(lastMissed.record.missed_reason)}` : ''}`;
+  if (lastMissed) return `Missed week ${lastMissed.week}${lastMissed.record?.missed_reason ? ` — ${lastMissed.record.missed_reason}` : ''}`;
   const overdue = insight.overdue[0];
   if (overdue) return `Week ${overdue.week} (${relativeDayLabel(overdue.date)}) not confirmed`;
   return '';
