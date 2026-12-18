@@ -1,7 +1,7 @@
 import { addDays, differenceInDays, startOfDay } from 'date-fns';
 import type { AppointmentSummary, ClinicianPatientSummary, PatientData } from '../types';
 import { getANCSchedule, getEffectiveStartDate } from './pregnancy';
-import { formatEC } from './ethiopian-calendar';
+import { formatECEn } from './ethiopian-calendar';
 
 /**
  * Shared clinical logic for the admin and clinician portals.
@@ -147,33 +147,33 @@ export function daysUntil(date: Date, now: Date = new Date()): number {
   return differenceInDays(startOfDay(date), startOfDay(now));
 }
 
-/** "Today", "Tomorrow", "In 3 days", "2 days ago" in Amharic. */
+/** "Today", "Tomorrow", "In 3 days", "2 days ago". */
 export function relativeDayLabel(date: Date, now: Date = new Date()): string {
   const d = daysUntil(date, now);
-  if (d === 0) return 'ዛሬ';
-  if (d === 1) return 'ነገ';
-  if (d === -1) return 'ትናንት';
-  if (d > 1) return `በ${d} ቀን ውስጥ`;
-  return `ከ${-d} ቀን በፊት`;
+  if (d === 0) return 'Today';
+  if (d === 1) return 'Tomorrow';
+  if (d === -1) return 'Yesterday';
+  if (d > 1) return `In ${d} days`;
+  return `${-d} days ago`;
 }
 
-export const WEEKDAYS_AM = ['እሁድ', 'ሰኞ', 'ማክሰኞ', 'ረቡዕ', 'ሐሙስ', 'ዓርብ', 'ቅዳሜ'];
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** "ሰኞ, ታህሳስ 9, 2019 · Dec 18, 2026" */
+/** "Fri, Tahsas 9, 2019 EC · 18 Dec 2026" */
 export function formatDual(date: Date, withWeekday = false): string {
   const gc = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  const ec = formatEC(date);
-  return `${withWeekday ? WEEKDAYS_AM[date.getDay()] + '፣ ' : ''}${ec} · ${gc}`;
+  const ec = formatECEn(date);
+  return `${withWeekday ? WEEKDAYS[date.getDay()] + ', ' : ''}${ec} · ${gc}`;
 }
 
 export const VISIT_STATE_LABEL: Record<VisitState, string> = {
-  completed: 'ተጠናቋል',
-  missed: 'አምልጧል',
-  rescheduled: 'ተዛውሯል',
-  today: 'ዛሬ',
-  upcoming: 'ይጠበቃል',
-  overdue: 'ያልተረጋገጠ',
-  past: 'ያለፈ'
+  completed: 'Completed',
+  missed: 'Missed',
+  rescheduled: 'Rescheduled',
+  today: 'Today',
+  upcoming: 'Upcoming',
+  overdue: 'Unconfirmed',
+  past: 'Past'
 };
 
 export const VISIT_STATE_TONE: Record<VisitState, 'success' | 'danger' | 'info' | 'accent' | 'neutral' | 'warning'> = {
@@ -206,48 +206,65 @@ export function matchesSearch(term: string, ...fields: (string | undefined | nul
 export type MessageType = 'appointment' | 'medication' | 'warning' | 'general';
 
 export const MESSAGE_TYPE_LABEL: Record<MessageType, string> = {
-  appointment: 'ቀጠሮ',
-  medication: 'መድሃኒት',
-  warning: 'ማስጠንቀቂያ',
-  general: 'አጠቃላይ'
+  appointment: 'Appointment',
+  medication: 'Medication',
+  warning: 'Warning',
+  general: 'General'
 };
 
+/**
+ * Message templates. The button label is English for staff, but the title and
+ * message stay in Amharic because mothers read them in the Amharic patient app.
+ */
 export const MESSAGE_TEMPLATES: { key: string; label: string; type: MessageType; title: string; message: string }[] = [
   {
     key: 'appointment',
-    label: 'የቀጠሮ ማሳሰቢያ',
+    label: 'Appointment reminder',
     type: 'appointment',
     title: 'የቀጠሮ ማሳሰቢያ',
     message: 'የሚቀጥለው የእርግዝና ክትትል ቀጠሮዎ ደርሷል። እባክዎ በቀጠሮዎ ቀን ወደ ጤና ተቋሙ ይምጡ።'
   },
   {
     key: 'missed',
-    label: 'ያመለጠ ቀጠሮ',
+    label: 'Missed visit',
     type: 'warning',
     title: 'ያመለጠ ቀጠሮ',
     message: 'የእርግዝና ክትትል ቀጠሮዎ አምልጦዎታል። እባክዎ በተቻለ ፍጥነት ወደ ጤና ተቋሙ ይምጡ ወይም ይደውሉልን።'
   },
   {
     key: 'iron',
-    label: 'አይረን / ፎሊክ አሲድ',
+    label: 'Iron / folic acid',
     type: 'medication',
     title: 'የአይረን እና ፎሊክ አሲድ ማሳሰቢያ',
     message: 'የአይረን እና ፎሊክ አሲድ እንክብልዎን በየቀኑ መውሰድዎን አይርሱ።'
   },
   {
     key: 'danger',
-    label: 'አደገኛ ምልክቶች',
+    label: 'Danger signs',
     type: 'warning',
     title: 'አደገኛ ምልክቶች',
     message: 'ደም መፍሰስ፣ ከፍተኛ ራስ ምታት፣ የእይታ መደብዘዝ፣ ትኩሳት ወይም የፅንስ እንቅስቃሴ መቀነስ ካጋጠመዎ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።'
   },
   {
     key: 'water',
-    label: 'ውሃ መጠጣት',
+    label: 'Drink water',
     type: 'general',
     title: 'ጤናማ ልምድ',
     message: 'በቀን ቢያንስ 8 ብርጭቆ ውሃ ይጠጡ፤ በቂ እረፍት ያድርጉ።'
   }
 ];
 
-export const MISSED_REASONS = ['የትራንስፖርት እጥረት', 'ህመም', 'ረስታለች', 'ቦታ ቀይራለች', 'የቤተሰብ ጉዳይ'];
+export const MISSED_REASONS = ['No transport', 'Illness', 'Forgot', 'Moved away', 'Family matter'];
+
+/** Reasons saved before the staff portals switched to English. */
+const LEGACY_MISSED_REASONS: Record<string, string> = {
+  'የትራንስፖርት እጥረት': 'No transport',
+  'ህመም': 'Illness',
+  'ረስታለች': 'Forgot',
+  'ቦታ ቀይራለች': 'Moved away',
+  'የቤተሰብ ጉዳይ': 'Family matter'
+};
+/** Show a saved missed-visit reason in English when it is one of the old Amharic presets. */
+export function missedReasonLabel(reason: string): string {
+  return LEGACY_MISSED_REASONS[reason] ?? reason;
+}

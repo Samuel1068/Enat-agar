@@ -6,8 +6,8 @@ import {
 import { api } from '../api';
 import type { AdminAccountRow, AdminClinicianRow, AdminPatientRow, AdminStats, CustomHoliday, User } from '../types';
 import { getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
-import { BUILT_IN_HOLIDAYS, currentEthiopianYear, presetYMD } from '../lib/holidays';
-import { PatientInsight, daysUntil, formatDual, getPatientInsight, matchesSearch, relativeDayLabel } from '../lib/staff';
+import { BUILT_IN_HOLIDAYS, currentEthiopianYear, holidayDisplayName, presetYMD } from '../lib/holidays';
+import { PatientInsight, daysUntil, formatDual, getPatientInsight, matchesSearch, missedReasonLabel, relativeDayLabel } from '../lib/staff';
 import { downloadCsv, dateStamp } from '../lib/export';
 import { parseLocalYMD } from '../lib/ethiopian-calendar';
 import { cn } from '../lib/utils';
@@ -78,7 +78,7 @@ function AdminPortal({ currentUser, onLogout, onUserUpdated }: AdminDashboardPro
       setCustomHolidays(h.holidays || []);
       setHolidays(h.holidays || []);
     } catch (err: any) {
-      setLoadError(err.message || 'መረጃዎችን ማምጣት አልተቻለም');
+      setLoadError(err.message || 'Could not load data');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -112,18 +112,18 @@ function AdminPortal({ currentUser, onLogout, onUserUpdated }: AdminDashboardPro
   };
 
   const tabs: StaffTab<AdminTab>[] = [
-    { id: 'dashboard', label: 'ዳሽቦርድ', icon: LayoutDashboard },
-    { id: 'registration', label: 'ምዝገባ', icon: UserPlus },
-    { id: 'patients', label: 'ታካሚዎች', icon: Users, badge: counts.followup },
-    { id: 'clinicians', label: 'ባለሙያዎች', icon: Stethoscope }
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'registration', label: 'Registration', icon: UserPlus },
+    { id: 'patients', label: 'Patients', icon: Users, badge: counts.followup },
+    { id: 'clinicians', label: 'Clinicians', icon: Stethoscope }
   ];
 
   const titles: Record<View, [string, string]> = {
-    dashboard: ['ዳሽቦርድ', formatDual(new Date(), true)],
-    registration: ['ምዝገባ', 'ታካሚዎችን፣ ባለሙያዎችን እና አስተዳዳሪዎችን ይመዝግቡ'],
-    patients: ['ታካሚዎች', `${patients.length} የተመዘገቡ እናቶች`],
-    clinicians: ['የጤና ባለሙያዎች', `${clinicians.length} ባለሙያዎች`],
-    settings: ['ቅንብሮች', 'በዓላት፣ አካውንቶች እና ሲስተም']
+    dashboard: ['Dashboard', formatDual(new Date(), true)],
+    registration: ['Registration', 'Register patients, clinicians and admins'],
+    patients: ['Patients', `${patients.length} registered mothers`],
+    clinicians: ['Clinicians', `${clinicians.length} clinicians`],
+    settings: ['Settings', 'Holidays, accounts and system']
   };
 
   const exportPatients = (list: PatientEntry[]) => downloadCsv<PatientEntry>(`enat-agar-patients-${dateStamp()}.csv`, list, [
@@ -156,13 +156,13 @@ function AdminPortal({ currentUser, onLogout, onUserUpdated }: AdminDashboardPro
   const headerActions = view === 'patients' ? (
     <>
       <Button variant="secondary" size="sm" icon={Download} onClick={() => exportPatients(entries)}>CSV</Button>
-      <Button variant="secondary" size="sm" icon={Printer} onClick={() => window.print()}>አትም</Button>
-      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('patient')}>ታካሚ መዝግብ</Button>
+      <Button variant="secondary" size="sm" icon={Printer} onClick={() => window.print()}>Print</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('patient')}>Register patient</Button>
     </>
   ) : view === 'clinicians' ? (
     <>
       <Button variant="secondary" size="sm" icon={Download} onClick={exportClinicians}>CSV</Button>
-      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('clinician')}>ባለሙያ መዝግብ</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => openRegistration('clinician')}>Register clinician</Button>
     </>
   ) : undefined;
 
@@ -284,8 +284,8 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
   const upcomingHolidays = useMemo(() => {
     const year = currentEthiopianYear();
     const all = [
-      ...holidays.map(h => ({ name: h.name, date: parseLocalYMD(h.holiday_date) })),
-      ...[year, year + 1].flatMap(y => BUILT_IN_HOLIDAYS.map(b => ({ name: b.name, date: parseLocalYMD(presetYMD(b, y)!) })))
+      ...holidays.map(h => ({ name: holidayDisplayName(h.name), date: parseLocalYMD(h.holiday_date) })),
+      ...[year, year + 1].flatMap(y => BUILT_IN_HOLIDAYS.map(b => ({ name: b.english, date: parseLocalYMD(presetYMD(b, y)!) })))
     ];
     return all.filter(h => daysUntil(h.date) >= 0).sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, 4);
   }, [holidays]);
@@ -297,31 +297,31 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-        <StatCard label="የተመዘገቡ እናቶች" value={entries.length} icon={Users} hint={`${counts.active} በክትትል ላይ`} onClick={() => onOpenPatients('all')} />
-        <StatCard label="ንቁ ባለሙያዎች" value={activeClinicians.length} icon={Stethoscope} tone="success" hint={`${clinicians.length} በአጠቃላይ`} />
-        <StatCard label="ክትትል የሚያስፈልጋቸው" value={counts.followup} icon={AlertTriangle} tone="danger" hint="ያመለጡ / ያልተረጋገጡ" onClick={() => onOpenPatients('followup')} />
-        <StatCard label="በዚህ ሳምንት ቀጠሮ" value={counts.week} icon={CalendarRange} tone="info" hint="በ7 ቀናት ውስጥ" onClick={() => onOpenPatients('week')} />
-        <StatCard label="ከፍተኛ ጥንቃቄ" value={counts.risk} icon={HeartPulse} tone="warning" onClick={() => onOpenPatients('risk')} />
-        <StatCard label="ያልተመደቡ" value={counts.unassigned} icon={Link2} tone={counts.unassigned ? 'warning' : 'neutral'} hint="ባለሙያ የሌላቸው" onClick={() => onOpenPatients('unassigned')} />
+        <StatCard label="Registered mothers" value={entries.length} icon={Users} hint={`${counts.active} in active care`} onClick={() => onOpenPatients('all')} />
+        <StatCard label="Active clinicians" value={activeClinicians.length} icon={Stethoscope} tone="success" hint={`${clinicians.length} in total`} />
+        <StatCard label="Need follow-up" value={counts.followup} icon={AlertTriangle} tone="danger" hint="Missed / unconfirmed" onClick={() => onOpenPatients('followup')} />
+        <StatCard label="Visits this week" value={counts.week} icon={CalendarRange} tone="info" hint="Next 7 days" onClick={() => onOpenPatients('week')} />
+        <StatCard label="High risk" value={counts.risk} icon={HeartPulse} tone="warning" onClick={() => onOpenPatients('risk')} />
+        <StatCard label="Unassigned" value={counts.unassigned} icon={Link2} tone={counts.unassigned ? 'warning' : 'neutral'} hint="No clinician" onClick={() => onOpenPatients('unassigned')} />
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <Button variant="secondary" icon={UserPlus} onClick={() => onRegister('patient')}>ታካሚ</Button>
-        <Button variant="secondary" icon={Stethoscope} onClick={() => onRegister('clinician')}>ባለሙያ</Button>
-        <Button variant="secondary" icon={Link2} onClick={() => onRegister('assign')}>መድብ</Button>
-        <Button variant="secondary" icon={CalendarDays} onClick={onOpenSettings}>በዓላት</Button>
+        <Button variant="secondary" icon={UserPlus} onClick={() => onRegister('patient')}>Patient</Button>
+        <Button variant="secondary" icon={Stethoscope} onClick={() => onRegister('clinician')}>Clinician</Button>
+        <Button variant="secondary" icon={Link2} onClick={() => onRegister('assign')}>Assign</Button>
+        <Button variant="secondary" icon={CalendarDays} onClick={onOpenSettings}>Holidays</Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">
         <Card>
           <CardHeader
             icon={AlertTriangle}
-            title="ክትትል የሚያስፈልጋቸው እናቶች"
-            subtitle="ቀጠሮ ያመለጣቸው ወይም ከ14 ቀን በፊት ያልተረጋገጠ"
-            action={counts.followup > followUps.length ? <Button variant="ghost" size="sm" onClick={() => onOpenPatients('followup')}>ሁሉንም ({counts.followup})</Button> : undefined}
+            title="Mothers needing follow-up"
+            subtitle="Missed a visit, or a visit in the last 14 days is unconfirmed"
+            action={counts.followup > followUps.length ? <Button variant="ghost" size="sm" onClick={() => onOpenPatients('followup')}>All ({counts.followup})</Button> : undefined}
           />
           {followUps.length === 0 ? (
-            <EmptyState icon={ShieldCheck} title="ሁሉም በሰዓቱ ናቸው" hint="ያመለጠ ወይም ያልተረጋገጠ ቀጠሮ የለም።" />
+            <EmptyState icon={ShieldCheck} title="Everyone is on track" hint="No missed or unconfirmed visits." />
           ) : (
             <ul className="divide-y divide-slate-100">
               {followUps.map(e => <li key={e.row.id} className="flex items-center gap-2 pr-3"><PatientRowCompact entry={e} onOpen={onOpenPatient} /></li>)}
@@ -330,16 +330,16 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
         </Card>
 
         <Card>
-          <CardHeader icon={CalendarRange} title="የዚህ ሳምንት ቀጠሮዎች" subtitle="በሁሉም ተቋማት" />
+          <CardHeader icon={CalendarRange} title="This week's visits" subtitle="All facilities" />
           {thisWeek.length === 0 ? (
-            <EmptyState icon={CalendarDays} title="በሚቀጥሉት 7 ቀናት ቀጠሮ የለም" />
+            <EmptyState icon={CalendarDays} title="No visits in the next 7 days" />
           ) : (
             <ul className="divide-y divide-slate-100">
               {thisWeek.map(e => (
                 <li key={e.row.id}>
                   <button type="button" onClick={() => onOpenPatient(e.row.id)} className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50">
                     <div className={cn('w-12 text-center rounded-xl py-1.5 shrink-0', theme.soft)}>
-                      <span className={cn('block text-[10px] font-bold', theme.text)}>ሳምንት</span>
+                      <span className={cn('block text-[10px] font-bold', theme.text)}>Week</span>
                       <span className={cn('block text-base font-extrabold leading-none', theme.textStrong)}>{e.insight.nextVisit!.week}</span>
                     </div>
                     <div className="min-w-0 flex-1">
@@ -355,9 +355,9 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
         </Card>
 
         <Card>
-          <CardHeader icon={Stethoscope} title="የባለሙያዎች የስራ ጫና" subtitle="በእያንዳንዱ ባለሙያ ስር ያሉ ታካሚዎች" />
+          <CardHeader icon={Stethoscope} title="Clinician workload" subtitle="Patients assigned to each clinician" />
           {activeClinicians.length === 0 ? (
-            <EmptyState icon={Stethoscope} title="ገና ባለሙያ አልተመዘገበም" action={<Button size="sm" onClick={() => onRegister('clinician')}>ባለሙያ መዝግብ</Button>} />
+            <EmptyState icon={Stethoscope} title="No clinicians registered yet" action={<Button size="sm" onClick={() => onRegister('clinician')}>Register clinician</Button>} />
           ) : (
             <ul className="p-4 space-y-3">
               {[...activeClinicians].sort((a, b) => b.patient_count - a.patient_count).slice(0, 8).map(c => (
@@ -380,27 +380,27 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
 
         <div className="space-y-4">
           <Card>
-            <CardHeader icon={ClipboardList} title="የቀጠሮ ውጤቶች" subtitle="ባለሙያዎች ከመዘገቡት" />
+            <CardHeader icon={ClipboardList} title="Visit outcomes" subtitle="As recorded by clinicians" />
             <div className="p-4 grid grid-cols-3 gap-3 text-center">
               <div>
                 <p className="text-2xl font-extrabold text-emerald-600 tabular-nums">{completed}</p>
-                <p className="text-[11px] text-slate-500">ተጠናቀዋል</p>
+                <p className="text-[11px] text-slate-500">Completed</p>
               </div>
               <div>
                 <p className="text-2xl font-extrabold text-red-600 tabular-nums">{missed}</p>
-                <p className="text-[11px] text-slate-500">አምልጠዋል</p>
+                <p className="text-[11px] text-slate-500">Missed</p>
               </div>
               <div>
                 <p className="text-2xl font-extrabold text-slate-800 tabular-nums">{attendance === null ? '—' : `${attendance}%`}</p>
-                <p className="text-[11px] text-slate-500">የመገኘት መጠን</p>
+                <p className="text-[11px] text-slate-500">Attendance rate</p>
               </div>
             </div>
           </Card>
           <Card>
             <CardHeader
               icon={CalendarDays}
-              title="ቀጣይ በዓላት"
-              action={<Button variant="ghost" size="sm" onClick={onOpenSettings}>አስተዳድር</Button>}
+              title="Upcoming holidays"
+              action={<Button variant="ghost" size="sm" onClick={onOpenSettings}>Manage</Button>}
             />
             <ul className="divide-y divide-slate-100">
               {upcomingHolidays.map(h => (
@@ -422,9 +422,9 @@ function DashboardView({ stats, entries, clinicians, holidays, counts, onOpenPat
 
 function followUpReason(insight: PatientInsight): string {
   const lastMissed = insight.missed[insight.missed.length - 1];
-  if (lastMissed) return `ሳምንት ${lastMissed.week} አምልጧል${lastMissed.record?.missed_reason ? ` — ${lastMissed.record.missed_reason}` : ''}`;
+  if (lastMissed) return `Missed week ${lastMissed.week}${lastMissed.record?.missed_reason ? ` — ${missedReasonLabel(lastMissed.record.missed_reason)}` : ''}`;
   const overdue = insight.overdue[0];
-  if (overdue) return `ሳምንት ${overdue.week} (${relativeDayLabel(overdue.date)}) አልተረጋገጠም`;
+  if (overdue) return `Week ${overdue.week} (${relativeDayLabel(overdue.date)}) not confirmed`;
   return '';
 }
 
@@ -436,7 +436,7 @@ function PatientRowCompact({ entry: { row, insight }, onOpen }: { entry: Patient
         <div className="min-w-0">
           <p className="text-sm font-semibold text-slate-900 truncate">{row.name}</p>
           <p className="text-[11px] text-red-600 truncate">{followUpReason(insight)}</p>
-          <p className="text-[11px] text-slate-400 truncate">{row.clinicians.map(c => c.name).join(', ') || 'ያልተመደበ'}</p>
+          <p className="text-[11px] text-slate-400 truncate">{row.clinicians.map(c => c.name).join(', ') || 'Unassigned'}</p>
         </div>
       </button>
       <a href={`tel:${row.phone}`} className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0" aria-label={`Call ${row.name}`}>
@@ -459,10 +459,10 @@ function RegistrationView({ kind, onKindChange, clinicians, entries, onCreated }
     [clinicians]
   );
   const descriptions: Record<RegistrationKind, string> = {
-    patient: 'አዲስ እናት ይመዝግቡ እና ለባለሙያ ይመድቡ። ታካሚዋ በስልክ ቁጥሯ እና በሚሰጣት የይለፍ ቃል ትገባለች።',
-    clinician: 'አዋላጅ፣ ነርስ ወይም ዶክተር ይመዝግቡ። ባለሙያው ታካሚዎቹን መከታተል እና መልዕክት መላክ ይችላል።',
-    admin: 'ሌላ የሲስተም አስተዳዳሪ ይጨምሩ።',
-    assign: 'ታካሚዎችን ለባለሙያዎች ይመድቡ ወይም ከአንዱ ወደ ሌላው ያዛውሩ።'
+    patient: 'Register a new mother and assign her to a clinician. She signs in with her phone number and the password you give her.',
+    clinician: 'Register a midwife, nurse or doctor. Clinicians can follow their patients and send them messages.',
+    admin: 'Add another system administrator.',
+    assign: 'Assign patients to clinicians or move them from one clinician to another.'
   };
 
   return (
@@ -471,10 +471,10 @@ function RegistrationView({ kind, onKindChange, clinicians, entries, onCreated }
         value={kind}
         onChange={onKindChange}
         options={[
-          { value: 'patient', label: 'ታካሚ', icon: Users },
-          { value: 'clinician', label: 'ባለሙያ', icon: Stethoscope },
-          { value: 'admin', label: 'አስተዳዳሪ', icon: Shield },
-          { value: 'assign', label: 'መመደብ', icon: Link2 }
+          { value: 'patient', label: 'Patient', icon: Users },
+          { value: 'clinician', label: 'Clinician', icon: Stethoscope },
+          { value: 'admin', label: 'Admin', icon: Shield },
+          { value: 'assign', label: 'Assign', icon: Link2 }
         ]}
       />
       <p className="text-xs text-slate-500 px-1">{descriptions[kind]}</p>
@@ -537,33 +537,33 @@ function AssignPanel({ clinicians, entries, onChanged }: { clinicians: AdminClin
     setBusyId(entry.row.id);
     try {
       await api.assignPatient(entry.row.id, clinicianId, entry.row.clinicians.length > 0);
-      toast(`${entry.row.name} ተመድባለች`);
+      toast(`${entry.row.name} assigned`);
       setChoice(c => ({ ...c, [entry.row.id]: '' }));
       onChanged();
     } catch (err: any) {
-      toast(err.message || 'መመደብ አልተቻለም', 'danger');
+      toast(err.message || 'Could not assign', 'danger');
     } finally {
       setBusyId(null);
     }
   };
 
   if (active.length === 0) {
-    return <EmptyState icon={Stethoscope} title="መጀመሪያ ባለሙያ ይመዝግቡ" hint="ታካሚዎችን ለመመደብ ቢያንስ አንድ ንቁ ባለሙያ ያስፈልጋል።" />;
+    return <EmptyState icon={Stethoscope} title="Register a clinician first" hint="At least one active clinician is needed to assign patients." />;
   }
 
   return (
     <div className="space-y-4">
-      <SearchInput value={search} onChange={setSearch} placeholder="በስም ወይም በስልክ ፈልግ..." />
+      <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone..." />
       <FilterChips
         value={showAll ? 'all' : 'unassigned'}
         onChange={(v) => setShowAll(v === 'all')}
         options={[
-          { value: 'unassigned', label: 'ያልተመደቡ', count: entries.filter(e => e.row.clinicians.length === 0).length },
-          { value: 'all', label: 'ሁሉም (ለማዛወር)', count: entries.length }
+          { value: 'unassigned', label: 'Unassigned', count: entries.filter(e => e.row.clinicians.length === 0).length },
+          { value: 'all', label: 'All (to move)', count: entries.length }
         ]}
       />
       {list.length === 0 ? (
-        <EmptyState icon={ShieldCheck} title={showAll ? 'ምንም ታካሚ አልተገኘም' : 'ሁሉም ታካሚዎች ተመድበዋል'} />
+        <EmptyState icon={ShieldCheck} title={showAll ? 'No patients found' : 'All patients are assigned'} />
       ) : (
         <ul className="space-y-2">
           {list.map(e => (
@@ -573,19 +573,19 @@ function AssignPanel({ clinicians, entries, onChanged }: { clinicians: AdminClin
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
                   <p className="text-[11px] text-slate-500 truncate">
-                    {e.row.phone}{e.row.clinicians.length > 0 && <> · አሁን፡ {e.row.clinicians.map(c => c.name).join(', ')}</>}
+                    {e.row.phone}{e.row.clinicians.length > 0 && <> · Now: {e.row.clinicians.map(c => c.name).join(', ')}</>}
                   </p>
                 </div>
               </div>
               <div className="flex gap-2 sm:w-80 shrink-0">
                 <select className={cn(inputCls, 'min-h-[40px] py-2')} value={choice[e.row.id] || ''} onChange={(ev) => setChoice(c => ({ ...c, [e.row.id]: ev.target.value }))}>
-                  <option value="">ባለሙያ ይምረጡ...</option>
+                  <option value="">Select a clinician...</option>
                   {active.filter(c => !e.row.clinicians.some(x => x.id === c.id)).map(c => (
                     <option key={c.id} value={c.id}>{c.name} ({c.patient_count})</option>
                   ))}
                 </select>
                 <Button size="sm" disabled={!choice[e.row.id] || busyId === e.row.id} onClick={() => assign(e)}>
-                  {e.row.clinicians.length > 0 ? 'አዛውር' : 'መድብ'}
+                  {e.row.clinicians.length > 0 ? 'Move' : 'Assign'}
                 </Button>
               </div>
             </li>
@@ -626,9 +626,9 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row gap-2">
-        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..." /></div>
+        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="Search by name, phone or ID number..." /></div>
         <select className={cn(inputCls, 'sm:w-56')} value={clinicianId} onChange={(e) => setClinicianId(e.target.value)} aria-label="Filter by clinician">
-          <option value="">ሁሉም ባለሙያዎች</option>
+          <option value="">All clinicians</option>
           {clinicians.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </div>
@@ -637,27 +637,27 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
           value={filter}
           onChange={onFilterChange}
           options={[
-            { value: 'all', label: 'ሁሉም', count: entries.length },
-            { value: 'followup', label: 'ክትትል ያስፈልጋል', count: counts.followup },
-            { value: 'week', label: 'በዚህ ሳምንት', count: counts.week },
-            { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: counts.risk },
-            { value: 'unassigned', label: 'ያልተመደቡ', count: counts.unassigned },
-            { value: 'inactive', label: 'የታገዱ', count: counts.inactive }
+            { value: 'all', label: 'All', count: entries.length },
+            { value: 'followup', label: 'Needs follow-up', count: counts.followup },
+            { value: 'week', label: 'This week', count: counts.week },
+            { value: 'risk', label: 'High risk', count: counts.risk },
+            { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
+            { value: 'inactive', label: 'Deactivated', count: counts.inactive }
           ]}
         />
       </div>
 
       <div className="flex items-center justify-between px-0.5">
-        <p className="text-xs text-slate-500">{filtered.length} ታካሚዎች</p>
+        <p className="text-xs text-slate-500">{filtered.length} patients</p>
         {filtered.length !== entries.length && filtered.length > 0 && (
           <button type="button" onClick={() => onExport(filtered)} className="text-xs font-semibold text-slate-600 hover:underline print:hidden">
-            የተጣሩትን CSV አውርድ
+            Download filtered CSV
           </button>
         )}
       </div>
 
       {filtered.length === 0 ? (
-        <Card><EmptyState icon={Users} title="ምንም ታካሚ አልተገኘም" hint="ፍለጋውን ወይም ማጣሪያውን ይቀይሩ።" /></Card>
+        <Card><EmptyState icon={Users} title="No patients found" hint="Change the search or filter." /></Card>
       ) : (
         <>
           {/* Phone: cards */}
@@ -672,11 +672,11 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
                         <p className="text-sm font-bold text-slate-900 truncate">{e.row.name}</p>
                         {e.row.is_active === false && <Ban className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
                       </div>
-                      <p className="text-[11px] text-slate-500 truncate">{e.row.phone} · {e.row.clinicians.map(c => c.name).join(', ') || 'ያልተመደበ'}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{e.row.phone} · {e.row.clinicians.map(c => c.name).join(', ') || 'Unassigned'}</p>
                       <div className="flex flex-wrap gap-1 mt-1.5">
-                        {e.insight.hasDates && <Badge tone="accent">{e.insight.gaWeeks} ሳምንት</Badge>}
-                        {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
-                        {e.insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
+                        {e.insight.hasDates && <Badge tone="accent">{e.insight.gaWeeks} weeks</Badge>}
+                        {e.insight.needsFollowUp && <Badge tone="danger">Follow-up</Badge>}
+                        {e.insight.isHighRisk && <Badge tone="warning">High risk</Badge>}
                         {e.insight.nextVisit && <Badge>{relativeDayLabel(e.insight.nextVisit.date)}</Badge>}
                       </div>
                     </div>
@@ -693,11 +693,11 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <tr>
-                    <th className="px-4 py-3">ታካሚ</th>
-                    <th className="px-4 py-3">የእርግዝና እድሜ</th>
-                    <th className="px-4 py-3">ቀጣይ ቀጠሮ</th>
-                    <th className="px-4 py-3">ባለሙያ</th>
-                    <th className="px-4 py-3">ሁኔታ</th>
+                    <th className="px-4 py-3">Patient</th>
+                    <th className="px-4 py-3">Gestational age</th>
+                    <th className="px-4 py-3">Next visit</th>
+                    <th className="px-4 py-3">Clinician</th>
+                    <th className="px-4 py-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -708,7 +708,7 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
                           <Avatar name={row.name} className="w-8 h-8 print:hidden" />
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-900">{row.name}</p>
-                            <p className="text-[11px] text-slate-500">{row.phone}{row.age && ` · ${row.age} ዓመት`}</p>
+                            <p className="text-[11px] text-slate-500">{row.phone}{row.age && ` · ${row.age} years`}</p>
                           </div>
                         </div>
                       </td>
@@ -718,18 +718,18 @@ function PatientsView({ entries, clinicians, filter, onFilterChange, counts, onO
                       <td className="px-4 py-3 text-xs">
                         {insight.nextVisit ? (
                           <>
-                            <p className="font-semibold text-slate-800">ሳምንት {insight.nextVisit.week} · {relativeDayLabel(insight.nextVisit.date)}</p>
+                            <p className="font-semibold text-slate-800">Week {insight.nextVisit.week} · {relativeDayLabel(insight.nextVisit.date)}</p>
                             <p className="text-[11px] text-slate-500">{formatDual(insight.nextVisit.date)}</p>
                           </>
                         ) : <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">{row.clinicians.map(c => c.name).join(', ') || <Badge tone="warning">ያልተመደበ</Badge>}</td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{row.clinicians.map(c => c.name).join(', ') || <Badge tone="warning">Unassigned</Badge>}</td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
-                          {insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
-                          {row.is_active === false && <Badge>ታግዷል</Badge>}
-                          {!insight.needsFollowUp && !insight.isHighRisk && row.is_active !== false && <span className="text-[11px] text-slate-400">መደበኛ</span>}
+                          {insight.needsFollowUp && <Badge tone="danger">Follow-up</Badge>}
+                          {insight.isHighRisk && <Badge tone="warning">High risk</Badge>}
+                          {row.is_active === false && <Badge>Deactivated</Badge>}
+                          {!insight.needsFollowUp && !insight.isHighRisk && row.is_active !== false && <span className="text-[11px] text-slate-400">Normal</span>}
                         </div>
                       </td>
                     </tr>
@@ -769,16 +769,16 @@ function CliniciansView({ clinicians, entries, onOpen, onRegister }: {
     .filter(c => !facility || c.facility_name === facility);
 
   if (clinicians.length === 0) {
-    return <Card><EmptyState icon={Stethoscope} title="ገና ባለሙያ አልተመዘገበም" action={<Button icon={UserPlus} onClick={onRegister}>ባለሙያ መዝግብ</Button>} /></Card>;
+    return <Card><EmptyState icon={Stethoscope} title="No clinicians registered yet" action={<Button icon={UserPlus} onClick={onRegister}>Register clinician</Button>} /></Card>;
   }
 
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row gap-2">
-        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በተቋም ፈልግ..." /></div>
+        <div className="flex-1"><SearchInput value={search} onChange={setSearch} placeholder="Search by name, phone or facility..." /></div>
         {facilities.length > 1 && (
           <select className={cn(inputCls, 'sm:w-56')} value={facility} onChange={(e) => setFacility(e.target.value)} aria-label="Filter by facility">
-            <option value="">ሁሉም ተቋማት</option>
+            <option value="">All facilities</option>
             {facilities.map(f => <option key={f} value={f}>{f}</option>)}
           </select>
         )}
@@ -796,16 +796,16 @@ function CliniciansView({ clinicians, entries, onOpen, onRegister }: {
                     <p className="text-[11px] text-slate-500 truncate">{c.specialty || '—'}</p>
                     <p className="text-[11px] text-slate-500 truncate">{c.facility_name || '—'}</p>
                   </div>
-                  {c.is_active === false && <Badge>ታግዷል</Badge>}
+                  {c.is_active === false && <Badge>Deactivated</Badge>}
                 </div>
                 <div className="grid grid-cols-2 gap-2 mt-3">
                   <div className="p-2.5 rounded-xl bg-slate-50 text-center">
                     <p className="text-lg font-extrabold text-slate-900 tabular-nums">{c.patient_count}</p>
-                    <p className="text-[10px] text-slate-500">ታካሚዎች</p>
+                    <p className="text-[10px] text-slate-500">Patients</p>
                   </div>
                   <div className={cn('p-2.5 rounded-xl text-center', fu ? 'bg-red-50' : 'bg-slate-50')}>
                     <p className={cn('text-lg font-extrabold tabular-nums', fu ? 'text-red-600' : 'text-slate-900')}>{fu}</p>
-                    <p className="text-[10px] text-slate-500">ክትትል ያስፈልጋል</p>
+                    <p className="text-[10px] text-slate-500">Need follow-up</p>
                   </div>
                 </div>
               </Card>
@@ -813,7 +813,7 @@ function CliniciansView({ clinicians, entries, onOpen, onRegister }: {
           );
         })}
       </div>
-      {list.length === 0 && <Card><EmptyState icon={Stethoscope} title="ምንም ባለሙያ አልተገኘም" /></Card>}
+      {list.length === 0 && <Card><EmptyState icon={Stethoscope} title="No clinicians found" /></Card>}
     </div>
   );
 }
@@ -837,19 +837,19 @@ function ClinicianSheet({ clinician, entries, onClose, onOpenPatient, onChanged 
         <div className="space-y-4">
           <Card className="p-4 space-y-3">
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div><p className="text-slate-500">ስልክ</p><p className="font-semibold text-slate-800">{clinician.phone}</p></div>
-              <div><p className="text-slate-500">መለያ ቁጥር</p><p className="font-semibold text-slate-800">{clinician.id_number || '—'}</p></div>
-              <div><p className="text-slate-500">የተመዘገበበት</p><p className="font-semibold text-slate-800">{clinician.created_at ? formatDual(new Date(clinician.created_at)) : '—'}</p></div>
-              <div><p className="text-slate-500">ታካሚዎች</p><p className="font-semibold text-slate-800">{clinician.patient_count}</p></div>
+              <div><p className="text-slate-500">Phone</p><p className="font-semibold text-slate-800">{clinician.phone}</p></div>
+              <div><p className="text-slate-500">ID number</p><p className="font-semibold text-slate-800">{clinician.id_number || '—'}</p></div>
+              <div><p className="text-slate-500">Registered</p><p className="font-semibold text-slate-800">{clinician.created_at ? formatDual(new Date(clinician.created_at)) : '—'}</p></div>
+              <div><p className="text-slate-500">Patients</p><p className="font-semibold text-slate-800">{clinician.patient_count}</p></div>
             </div>
             <a href={`tel:${clinician.phone}`} className="flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold">
-              <Phone className="w-4 h-4" /> ደውል
+              <Phone className="w-4 h-4" /> Call
             </a>
           </Card>
           <Card>
-            <CardHeader icon={Users} title={`ታካሚዎች (${patients.length})`} />
+            <CardHeader icon={Users} title={`Patients (${patients.length})`} />
             {patients.length === 0 ? (
-              <EmptyState icon={Users} title="የተመደበ ታካሚ የለም" hint="በ«ምዝገባ → መመደብ» ታካሚዎችን ይመድቡ።" />
+              <EmptyState icon={Users} title="No assigned patients" hint="Assign patients under Registration → Assign." />
             ) : (
               <ul className="divide-y divide-slate-100">
                 {patients.map(e => (
@@ -858,9 +858,9 @@ function ClinicianSheet({ clinician, entries, onClose, onOpenPatient, onChanged 
                       <Avatar name={e.row.name} className="w-8 h-8" />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
-                        <p className="text-[11px] text-slate-500">{e.insight.hasDates ? `${e.insight.gaWeeks} ሳምንት` : 'ቀን ያልተመዘገበ'}</p>
+                        <p className="text-[11px] text-slate-500">{e.insight.hasDates ? `${e.insight.gaWeeks} weeks` : 'No dates recorded'}</p>
                       </div>
-                      {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                      {e.insight.needsFollowUp && <Badge tone="danger">Follow-up</Badge>}
                       <ChevronRight className="w-4 h-4 text-slate-300" />
                     </button>
                   </li>
@@ -893,10 +893,10 @@ function SettingsView({ currentUser, admins, holidays, onHolidaysChange, onUserU
         onChange={setSection}
         className="max-w-2xl"
         options={[
-          { value: 'holidays', label: 'በዓላት', icon: CalendarDays },
-          { value: 'admins', label: 'አስተዳዳሪዎች', icon: Shield },
-          { value: 'account', label: 'የእኔ አካውንት', icon: UserCog },
-          { value: 'system', label: 'ሲስተም', icon: Settings2 }
+          { value: 'holidays', label: 'Holidays', icon: CalendarDays },
+          { value: 'admins', label: 'Admins', icon: Shield },
+          { value: 'account', label: 'My account', icon: UserCog },
+          { value: 'system', label: 'System', icon: Settings2 }
         ]}
       />
       {section === 'holidays' && <HolidaySettings holidays={holidays} onHolidaysChange={onHolidaysChange} editable />}
@@ -914,8 +914,8 @@ function AdminsList({ currentUser, admins, onChanged, onAdd }: {
   const open = admins.find(a => a.id === openId) || null;
   return (
     <div className="max-w-2xl space-y-3">
-      <SectionTitle action={<Button size="sm" icon={UserPlus} onClick={onAdd}>አስተዳዳሪ ጨምር</Button>}>
-        የሲስተም አስተዳዳሪዎች ({admins.length})
+      <SectionTitle action={<Button size="sm" icon={UserPlus} onClick={onAdd}>Add admin</Button>}>
+        System administrators ({admins.length})
       </SectionTitle>
       <Card>
         <ul className="divide-y divide-slate-100">
@@ -923,11 +923,11 @@ function AdminsList({ currentUser, admins, onChanged, onAdd }: {
             <li key={a.id} className="px-4 py-3 flex items-center gap-3">
               <Avatar name={a.name} className="w-9 h-9" />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-slate-900 truncate">{a.name} {a.id === currentUser.id && <span className="text-[11px] text-slate-400">(እርስዎ)</span>}</p>
+                <p className="text-sm font-semibold text-slate-900 truncate">{a.name} {a.id === currentUser.id && <span className="text-[11px] text-slate-400">(you)</span>}</p>
                 <p className="text-[11px] text-slate-500">{a.phone}</p>
               </div>
-              {a.is_active === false && <Badge>ታግዷል</Badge>}
-              {a.id !== currentUser.id && <Button variant="ghost" size="sm" onClick={() => setOpenId(a.id)}>አስተዳድር</Button>}
+              {a.is_active === false && <Badge>Deactivated</Badge>}
+              {a.id !== currentUser.id && <Button variant="ghost" size="sm" onClick={() => setOpenId(a.id)}>Manage</Button>}
             </li>
           ))}
         </ul>

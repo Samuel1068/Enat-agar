@@ -354,7 +354,7 @@ export function CredentialNotice({ name, phone, password, onDone }: {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(`Enat Agar\n${name}\nስልክ: ${phone}\nየይለፍ ቃል: ${password}`);
+      await navigator.clipboard.writeText(`Enat Agar\n${name}\nPhone: ${phone}\nPassword: ${password}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -364,18 +364,18 @@ export function CredentialNotice({ name, phone, password, onDone }: {
   return (
     <div className="p-4 rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50 space-y-3">
       <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
-        <CheckCircle2 className="w-5 h-5" /> አካውንቱ ተፈጥሯል
+        <CheckCircle2 className="w-5 h-5" /> Account created
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-        <dt className="text-slate-500">ስም</dt><dd className="font-semibold text-slate-900 break-words">{name}</dd>
-        <dt className="text-slate-500">ስልክ</dt><dd className="font-semibold text-slate-900">{phone}</dd>
-        <dt className="text-slate-500">የይለፍ ቃል</dt>
+        <dt className="text-slate-500">Name</dt><dd className="font-semibold text-slate-900 break-words">{name}</dd>
+        <dt className="text-slate-500">Phone</dt><dd className="font-semibold text-slate-900">{phone}</dd>
+        <dt className="text-slate-500">Password</dt>
         <dd><code className="font-mono font-bold text-base bg-white px-2 py-0.5 rounded-lg border border-emerald-200 select-all">{password}</code></dd>
       </dl>
-      <p className="text-[11px] text-emerald-900/80">ይህ የይለፍ ቃል አንድ ጊዜ ብቻ ይታያል። ለባለቤቱ ይስጡ፤ ከገቡ በኋላ እንዲቀይሩት ይንገሯቸው።</p>
+      <p className="text-[11px] text-emerald-900/80">This password is shown only once. Give it to the account owner and ask them to change it after signing in.</p>
       <div className="flex gap-2">
-        <Button variant="secondary" size="sm" icon={Copy} onClick={copy}>{copied ? 'ተቀድቷል ✓' : 'ቅዳ'}</Button>
-        {onDone && <Button size="sm" onClick={onDone}>ጨርሻለሁ</Button>}
+        <Button variant="secondary" size="sm" icon={Copy} onClick={copy}>{copied ? 'Copied ✓' : 'Copy'}</Button>
+        {onDone && <Button size="sm" onClick={onDone}>Done</Button>}
       </div>
     </div>
   );
@@ -485,7 +485,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function LoadingBlock({ label = 'በመጫን ላይ...' }: { label?: string }) {
+export function LoadingBlock({ label = 'Loading...' }: { label?: string }) {
   return (
     <div className="py-16 flex flex-col items-center gap-3 text-slate-400" role="status">
       <span className="w-8 h-8 rounded-full border-[3px] border-slate-200 border-t-slate-500 animate-spin" />

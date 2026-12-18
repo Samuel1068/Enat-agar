@@ -27,8 +27,7 @@ interface StaffShellProps<T extends string> {
   children: React.ReactNode;
 }
 
-const ROLE_LABEL = { admin: 'ሲስተም አስተዳዳሪ', clinician: 'የጤና ባለሙያ' } as const;
-const ROLE_LABEL_EN = { admin: 'System Admin', clinician: 'Clinician' } as const;
+const ROLE_LABEL = { admin: 'System Administrator', clinician: 'Clinician' } as const;
 
 /**
  * Layout for staff roles, deliberately unlike the patient app:
@@ -78,15 +77,15 @@ export function StaffShell<T extends string>({
                 <Baby className="w-5 h-5" />
               </span>
               <div className="min-w-0">
-                <p className="font-extrabold text-white leading-tight">እናት አጋር</p>
-                <p className="text-[11px] text-slate-400">{ROLE_LABEL_EN[role]} · {ROLE_LABEL[role]}</p>
+                <p className="font-extrabold text-white leading-tight">Enat Agar</p>
+                <p className="text-[11px] text-slate-400">{ROLE_LABEL[role]}</p>
               </div>
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Sections">
               {tabs.map(t => sideItem(t.id, t.label, t.icon, t.badge))}
             </nav>
             <div className="p-3 border-t border-white/10 space-y-1">
-              {sideItem('settings', 'ቅንብሮች (Settings)', Settings)}
+              {sideItem('settings', 'Settings', Settings)}
               <div className="flex items-center gap-3 px-3 py-2.5 mt-1 rounded-xl bg-white/5">
                 <Avatar name={user.name} className="w-9 h-9 bg-white/10 text-white" />
                 <div className="min-w-0 flex-1">
@@ -96,7 +95,7 @@ export function StaffShell<T extends string>({
                 <button
                   type="button"
                   onClick={onLogout}
-                  title="ውጣ (Sign out)"
+                  title="Sign out"
                   aria-label="Sign out"
                   className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
                 >
@@ -132,7 +131,7 @@ export function StaffShell<T extends string>({
                 <button
                   type="button"
                   onClick={onRefresh}
-                  title="አድስ (Refresh)"
+                  title="Refresh"
                   aria-label="Refresh"
                   className="p-2 rounded-xl text-slate-300 hover:bg-white/10 md:text-slate-500 md:hover:bg-slate-100 print:hidden"
                 >

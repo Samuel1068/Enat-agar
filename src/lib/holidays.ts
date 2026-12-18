@@ -66,3 +66,12 @@ export function presetYMD(preset: HolidayPreset, ecYear: number): string | null 
   const d = preset.dateFor(ecYear);
   return d ? formatLocalYMD(d) : null;
 }
+
+/**
+ * English name for a saved holiday. Presets are saved with their Amharic name
+ * (mothers see it in the Amharic patient app); staff screens show the English one.
+ */
+export function holidayDisplayName(name: string): string {
+  const match = [...BUILT_IN_HOLIDAYS, ...PRESET_HOLIDAYS].find(h => h.name === name);
+  return match ? match.english : name;
+}

@@ -4,7 +4,7 @@ import { api } from '../../api';
 import type { CustomHoliday } from '../../types';
 import { EthiopianDatePicker } from '../EthiopianDatePicker';
 import { formatLocalYMD, fromEC, parseLocalYMD, setCustomHolidays, toEC } from '../../lib/ethiopian-calendar';
-import { BUILT_IN_HOLIDAYS, PRESET_HOLIDAYS, currentEthiopianYear, presetYMD } from '../../lib/holidays';
+import { BUILT_IN_HOLIDAYS, PRESET_HOLIDAYS, currentEthiopianYear, holidayDisplayName, presetYMD } from '../../lib/holidays';
 import { daysUntil, formatDual, relativeDayLabel } from '../../lib/staff';
 import { cn } from '../../lib/utils';
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Segmented, useInputClass, useStaffTheme, useToast } from './ui';
@@ -52,19 +52,19 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
     e.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError('የበዓሉን ስም ያስገቡ');
+      setError('Enter the holiday name');
       return;
     }
     setSaving(true);
     try {
       await save(name.trim(), dateYMD, calendar);
       await refresh();
-      toast(`${name.trim()} ተመዝግቧል`);
+      toast(`${name.trim()} saved`);
       setName('');
       const ec = toEC(parseLocalYMD(dateYMD));
       if (ec.year !== year) setYear(ec.year);
     } catch (err: any) {
-      setError(err.message || 'በዓሉን መመዝገብ አልተቻለም');
+      setError(err.message || 'Could not save the holiday');
     } finally {
       setSaving(false);
     }
@@ -75,9 +75,9 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
     try {
       await save(presetName, ymd, 'ethiopian');
       await refresh();
-      toast(`${presetName} ተመዝግቧል`);
+      toast(`${presetName} saved`);
     } catch (err: any) {
-      toast(err.message || 'መመዝገብ አልተቻለም', 'danger');
+      toast(err.message || 'Could not save', 'danger');
     } finally {
       setSaving(false);
     }
@@ -92,22 +92,22 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
     try {
       for (const p of todo) await save(p.name, p.ymd, 'ethiopian');
       await refresh();
-      toast(`${todo.length} በዓላት ተመዝግበዋል`);
+      toast(`${todo.length} holidays saved`);
     } catch (err: any) {
-      toast(err.message || 'መመዝገብ አልተቻለም', 'danger');
+      toast(err.message || 'Could not save', 'danger');
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async (h: CustomHoliday) => {
-    if (!h.id || !window.confirm(`«${h.name}» ይሰረዝ?`)) return;
+    if (!h.id || !window.confirm(`Delete "${holidayDisplayName(h.name)}"?`)) return;
     try {
       await api.deleteHoliday(h.id);
       await refresh();
-      toast('በዓሉ ተሰርዟል');
+      toast('Holiday deleted');
     } catch (err: any) {
-      toast(err.message || 'በዓሉን ማጥፋት አልተቻለም', 'danger');
+      toast(err.message || 'Could not delete the holiday', 'danger');
     }
   };
 
@@ -139,29 +139,29 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
       <Card className="p-3 flex items-center justify-between gap-2">
         <Button variant="ghost" size="sm" icon={ChevronLeft} onClick={() => setYear(y => y - 1)} aria-label="Previous year" />
         <div className="text-center">
-          <p className="text-base font-extrabold text-slate-900">{year} ዓ.ም</p>
+          <p className="text-base font-extrabold text-slate-900">{year} EC</p>
           <p className="text-[11px] text-slate-500">{yearStart} — {formatLocalYMD(new Date(parseLocalYMD(yearEnd).getTime() - 86400000))} (GC)</p>
         </div>
         <Button variant="ghost" size="sm" icon={ChevronRight} onClick={() => setYear(y => y + 1)} aria-label="Next year" />
       </Card>
 
       <Alert tone="info">
-        በበዓል ወይም ቅዳሜ/እሁድ የሚውሉ የANC ቀጠሮዎች በራስ-ሰር ወደ ቀጣዩ የስራ ቀን ይሸጋገራሉ፤ ታካሚዋ ከአንድ ቀን በፊት ማሳሰቢያ ታገኛለች።
+        ANC visits that fall on a holiday or a weekend move automatically to the next working day, and the mother gets a reminder the day before.
       </Alert>
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">
         {/* Saved */}
         <Card className="lg:row-span-2">
-          <CardHeader icon={CalendarCheck2} title={`የተመዘገቡ በዓላት (${savedThisYear.length})`} subtitle={otherYearsCount > 0 ? `በሌሎች ዓመታት፡ ${otherYearsCount}` : undefined} />
+          <CardHeader icon={CalendarCheck2} title={`Saved holidays (${savedThisYear.length})`} subtitle={otherYearsCount > 0 ? `In other years: ${otherYearsCount}` : undefined} />
           {savedThisYear.length === 0 ? (
-            <EmptyState icon={CalendarDays} title="በዚህ ዓመት የተመዘገበ በዓል የለም" hint={editable ? 'ከታች ካሉት ዝግጁ በዓላት ይጨምሩ ወይም አዲስ ያስገቡ።' : undefined} />
+            <EmptyState icon={CalendarDays} title="No holidays saved for this year" hint={editable ? 'Add one of the presets below or enter a new one.' : undefined} />
           ) : (
             <ul className="divide-y divide-slate-100">
               {savedThisYear.map(h => (
                 <li key={h.id || h.holiday_date} className={cn('px-4 py-3 flex items-center gap-3', daysUntil(parseLocalYMD(h.holiday_date)) < 0 && 'opacity-60')}>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold text-slate-900 truncate">{h.name}</span>
+                      <span className="text-sm font-bold text-slate-900 truncate">{holidayDisplayName(h.name)}</span>
                       <Badge tone="accent">{h.calendar_type === 'gregorian' ? 'GC' : 'EC'}</Badge>
                     </div>
                     {dateCell(h.holiday_date.slice(0, 10))}
@@ -182,9 +182,9 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
           <Card>
             <CardHeader
               icon={Wand2}
-              title="ዝግጁ በዓላት"
-              subtitle="ቀናቸው ለተመረጠው ዓመት ተሰልቷል"
-              action={pendingPresets > 0 ? <Button size="sm" variant="soft" disabled={saving} onClick={addAllPresets}>ሁሉንም ጨምር ({pendingPresets})</Button> : undefined}
+              title="Holiday presets"
+              subtitle="Dates are calculated for the selected year"
+              action={pendingPresets > 0 ? <Button size="sm" variant="soft" disabled={saving} onClick={addAllPresets}>Add all ({pendingPresets})</Button> : undefined}
             />
             <ul className="divide-y divide-slate-100">
               {PRESET_HOLIDAYS.map(p => {
@@ -193,14 +193,14 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
                 return (
                   <li key={p.key} className="px-4 py-3 flex items-center gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-slate-900">{p.name} <span className="text-[11px] font-normal text-slate-400">{p.english}</span></p>
-                      {ymd ? dateCell(ymd) : <p className="text-[11px] text-slate-500">በጨረቃ ዕይታ ይወሰናል — ቀኑን ያስገቡ</p>}
+                      <p className="text-sm font-bold text-slate-900">{p.english} <span className="text-[11px] font-normal text-slate-400">{p.name}</span></p>
+                      {ymd ? dateCell(ymd) : <p className="text-[11px] text-slate-500">Set by moon sighting — enter the date</p>}
                     </div>
                     {ymd ? (
-                      added ? <Badge tone="success">ተመዝግቧል</Badge> :
-                        <Button size="sm" variant="secondary" icon={Plus} disabled={saving} onClick={() => addPreset(p.name, ymd)}>ጨምር</Button>
+                      added ? <Badge tone="success">Saved</Badge> :
+                        <Button size="sm" variant="secondary" icon={Plus} disabled={saving} onClick={() => addPreset(p.name, ymd)}>Add</Button>
                     ) : (
-                      <Button size="sm" variant="secondary" icon={CalendarPlus} onClick={() => startManual(p.name)}>ቀን ያስገቡ</Button>
+                      <Button size="sm" variant="secondary" icon={CalendarPlus} onClick={() => startManual(p.name)}>Enter date</Button>
                     )}
                   </li>
                 );
@@ -211,15 +211,15 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
 
         {/* Built-in */}
         <Card>
-          <CardHeader icon={Lock} title="ቋሚ በዓላት" subtitle="ሲስተሙ በራስ-ሰር ያውቃቸዋል፤ መመዝገብ አያስፈልግም" />
+          <CardHeader icon={Lock} title="Fixed holidays" subtitle="The system already knows these; no need to add them" />
           <ul className="divide-y divide-slate-100">
             {BUILT_IN_HOLIDAYS.map(p => (
               <li key={p.key} className="px-4 py-3 flex items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900">{p.name} <span className="text-[11px] font-normal text-slate-400">{p.english}</span></p>
+                  <p className="text-sm font-bold text-slate-900">{p.english} <span className="text-[11px] font-normal text-slate-400">{p.name}</span></p>
                   {dateCell(presetYMD(p, year)!)}
                 </div>
-                <Badge>ራስ-ሰር</Badge>
+                <Badge>Automatic</Badge>
               </li>
             ))}
           </ul>
@@ -228,19 +228,19 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
         {/* Add custom */}
         {editable && (
           <Card id="holiday-form" className="scroll-mt-20">
-            <CardHeader icon={CalendarPlus} title="አዲስ በዓል ወይም የዝግ ቀን" subtitle="ለምሳሌ ኢድ፣ የአካባቢ በዓል ወይም ተቋሙ የሚዘጋበት ቀን" />
+            <CardHeader icon={CalendarPlus} title="New holiday or closure day" subtitle="For example Eid, a local holiday, or a day the facility is closed" />
             <form onSubmit={handleAdd} className="p-4 space-y-4">
               {error && <Alert tone="danger">{error}</Alert>}
-              <Field label="የበዓሉ ስም" required>
-                <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="ለምሳሌ፡ ኢድ አልፈጥር" />
+              <Field label="Holiday name" required>
+                <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Eid al-Fitr" />
               </Field>
               <Segmented
                 value={calendar}
                 onChange={setCalendar}
-                options={[{ value: 'ethiopian', label: 'የኢትዮጵያ (EC)' }, { value: 'gregorian', label: 'ግሪጎሪያን (GC)' }]}
+                options={[{ value: 'ethiopian', label: 'Ethiopian (EC)' }, { value: 'gregorian', label: 'Gregorian (GC)' }]}
               />
               {calendar === 'ethiopian' ? (
-                <EthiopianDatePicker
+                <EthiopianDatePicker english
                   value={parseLocalYMD(dateYMD).toISOString()}
                   onChange={(iso) => setDateYMD(formatLocalYMD(new Date(iso)))}
                 />
@@ -248,11 +248,11 @@ export function HolidaySettings({ holidays, onHolidaysChange, editable }: {
                 <input type="date" className={inputCls} value={dateYMD} onChange={(e) => e.target.value && setDateYMD(e.target.value)} />
               )}
               <div className={cn('p-3 rounded-xl text-xs', theme.soft)}>
-                <p className="text-slate-500">የሚመዘገበው ቀን</p>
+                <p className="text-slate-500">Date to be saved</p>
                 <p className={cn('font-bold mt-0.5', theme.textStrong)}>{formatDual(parseLocalYMD(dateYMD), true)}</p>
-                {savedDates.has(dateYMD) && <p className="text-amber-700 mt-1">በዚህ ቀን በዓል አለ፤ ከመዘገቡ ስሙ ይተካል።</p>}
+                {savedDates.has(dateYMD) && <p className="text-amber-700 mt-1">A holiday already exists on this date; saving will replace its name.</p>}
               </div>
-              <Button type="submit" icon={Plus} className="w-full" disabled={saving}>{saving ? 'በመመዝገብ ላይ...' : 'በዓሉን መዝግብ'}</Button>
+              <Button type="submit" icon={Plus} className="w-full" disabled={saving}>{saving ? 'Saving...' : 'Save holiday'}</Button>
             </form>
           </Card>
         )}

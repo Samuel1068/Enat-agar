@@ -37,12 +37,12 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
         status,
         missedReason
       });
-      toast(status === 'completed' ? 'ጉብኝቱ ተጠናቋል ተብሎ ተመዝግቧል' : status === 'missed' ? 'ያመለጠ ቀጠሮ ተመዝግቧል' : 'ምልክቱ ተነስቷል');
+      toast(status === 'completed' ? 'Visit marked as completed' : status === 'missed' ? 'Visit marked as missed' : 'Mark removed');
       setAskReason(false);
       setReason('');
       onChanged();
     } catch (err: any) {
-      toast(err.message || 'የቀጠሮ ሁኔታ መቀየር አልተቻለም', 'danger');
+      toast(err.message || 'Could not update the visit status', 'danger');
     } finally {
       setBusy(false);
     }
@@ -55,8 +55,8 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
     <>
       <div className="flex items-center gap-1.5 shrink-0">
         {marked ? (
-          <Button variant="ghost" size="sm" icon={RotateCcw} disabled={busy} onClick={() => save('scheduled')} title="ምልክቱን አንሳ (Undo)">
-            {!compact && 'ቀልብስ'}
+          <Button variant="ghost" size="sm" icon={RotateCcw} disabled={busy} onClick={() => save('scheduled')} title="Undo">
+            {!compact && 'Undo'}
           </Button>
         ) : canMark ? (
           <>
@@ -68,7 +68,7 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
               onClick={() => save('completed')}
               aria-label="Mark completed"
             >
-              {compact ? '' : 'መጥታለች'}
+              {compact ? '' : 'Attended'}
             </Button>
             <Button
               size="sm"
@@ -79,7 +79,7 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
               onClick={() => setAskReason(true)}
               aria-label="Mark missed"
             >
-              {compact ? '' : 'አልመጣችም'}
+              {compact ? '' : 'Missed'}
             </Button>
           </>
         ) : null}
@@ -88,13 +88,13 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
       <Sheet
         open={askReason}
         onClose={() => setAskReason(false)}
-        title="ያመለጠ ቀጠሮ"
-        subtitle={`${patientName ? patientName + ' · ' : ''}ሳምንት ${visit.week} · ${formatDual(visit.date)}`}
+        title="Missed visit"
+        subtitle={`${patientName ? patientName + ' · ' : ''}Week ${visit.week} · ${formatDual(visit.date)}`}
         footer={
           <div className="flex gap-2">
-            <Button variant="secondary" className="flex-1" onClick={() => setAskReason(false)}>ሰርዝ</Button>
+            <Button variant="secondary" className="flex-1" onClick={() => setAskReason(false)}>Cancel</Button>
             <Button variant="danger" className="flex-1" disabled={busy} onClick={() => save('missed', reason.trim() || undefined)}>
-              እንዳመለጠ መዝግብ
+              Record as missed
             </Button>
           </div>
         }
@@ -115,8 +115,8 @@ export function VisitActions({ patientId, patientName, visit, onChanged, compact
               </button>
             ))}
           </div>
-          <Field label="ምክንያት (አማራጭ)">
-            <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="ለምሳሌ፡ የትራንስፖርት እጥረት" />
+          <Field label="Reason (optional)">
+            <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. No transport" />
           </Field>
         </div>
       </Sheet>

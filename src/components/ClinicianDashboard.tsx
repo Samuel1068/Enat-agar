@@ -6,10 +6,11 @@ import {
 import { startOfDay } from 'date-fns';
 import { api } from '../api';
 import type { ClinicianPatientSummary, CustomHoliday, SentReminder, User } from '../types';
-import { formatEC, getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
+import { formatECEn, getCustomHolidays, setCustomHolidays } from '../lib/ethiopian-calendar';
 import {
-  MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, PatientInsight, VisitInfo, WEEKDAYS_AM, daysUntil, formatDual,
-  getPatientInsight, matchesSearch, relativeDayLabel
+  MESSAGE_TEMPLATES, MESSAGE_TYPE_LABEL, MessageType, PatientInsight, VisitInfo, WEEKDAYS, daysUntil, formatDual,
+  getPatientInsight, matchesSearch, relativeDayLabel,
+  missedReasonLabel
 } from '../lib/staff';
 import { downloadCsv, dateStamp } from '../lib/export';
 import { cn } from '../lib/utils';
@@ -72,7 +73,7 @@ function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDash
       setCustomHolidays(h.holidays || []);
       setHolidays(h.holidays || []);
     } catch (err: any) {
-      setLoadError(err.message || 'መረጃዎችን ማምጣት አልተቻለም');
+      setLoadError(err.message || 'Could not load data');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -100,18 +101,18 @@ function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDash
   }, [entries]);
 
   const tabs: StaffTab<ClinicianTab>[] = [
-    { id: 'today', label: 'ዛሬ', icon: Sun, badge: counts.today },
-    { id: 'patients', label: 'ታካሚዎች', icon: Users },
-    { id: 'appointments', label: 'ቀጠሮዎች', icon: CalendarDays, badge: counts.followup },
-    { id: 'messages', label: 'መልዕክቶች', icon: MessageSquare }
+    { id: 'today', label: 'Today', icon: Sun, badge: counts.today },
+    { id: 'patients', label: 'Patients', icon: Users },
+    { id: 'appointments', label: 'Appointments', icon: CalendarDays, badge: counts.followup },
+    { id: 'messages', label: 'Messages', icon: MessageSquare }
   ];
 
   const titles: Record<View, [string, string]> = {
-    today: ['ዛሬ', formatDual(new Date(), true)],
-    patients: ['የእኔ ታካሚዎች', `${patients.length} እናቶች · ${currentUser.facility_name || ''}`],
-    appointments: ['ቀጠሮዎች', 'የሚመጡ፣ ያመለጡ እና የተጠናቀቁ ጉብኝቶች'],
-    messages: ['መልዕክቶች', 'ለታካሚዎች ማሳሰቢያ ይላኩ'],
-    settings: ['ቅንብሮች', 'የእኔ አካውንት እና በዓላት']
+    today: ['Today', formatDual(new Date(), true)],
+    patients: ['My patients', `${patients.length} mothers${currentUser.facility_name ? ` · ${currentUser.facility_name}` : ''}`],
+    appointments: ['Appointments', 'Upcoming, missed and completed visits'],
+    messages: ['Messages', 'Send reminders to patients'],
+    settings: ['Settings', 'My account and holidays']
   };
 
   const exportPatients = () => downloadCsv<Entry>(`my-patients-${dateStamp()}.csv`, entries, [
@@ -122,7 +123,7 @@ function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDash
     { header: 'GA (weeks)', value: e => (e.insight.hasDates ? `${e.insight.gaWeeks}+${e.insight.gaDays}` : '') },
     { header: 'EDD (GC)', value: e => (e.insight.edd ? dateStamp(e.insight.edd) : '') },
     { header: 'Next visit (GC)', value: e => (e.insight.nextVisit ? dateStamp(e.insight.nextVisit.date) : '') },
-    { header: 'Next visit (EC)', value: e => (e.insight.nextVisit ? formatEC(e.insight.nextVisit.date) : '') },
+    { header: 'Next visit (EC)', value: e => (e.insight.nextVisit ? formatECEn(e.insight.nextVisit.date) : '') },
     { header: 'Missed visits', value: e => e.insight.missed.length },
     { header: 'Risk notes', value: e => e.row.risk_notes },
     { header: 'Emergency contact', value: e => e.row.emergency_contact }
@@ -131,7 +132,7 @@ function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDash
   const headerActions = view === 'patients' ? (
     <>
       <Button variant="secondary" size="sm" icon={Download} onClick={exportPatients}>CSV</Button>
-      <Button size="sm" icon={UserPlus} onClick={() => setShowAdd(true)}>ታካሚ ጨምር</Button>
+      <Button size="sm" icon={UserPlus} onClick={() => setShowAdd(true)}>Add patient</Button>
     </>
   ) : undefined;
 
@@ -207,9 +208,9 @@ function ClinicianPortal({ currentUser, onLogout, onUserUpdated }: ClinicianDash
 // ── Today ─────────────────────────────────────────────────────────────────────
 function greeting(): string {
   const h = new Date().getHours();
-  if (h < 12) return 'እንደምን አደሩ';
-  if (h < 18) return 'እንደምን ዋሉ';
-  return 'እንደምን አመሹ';
+  if (h < 12) return 'Good morning';
+  if (h < 18) return 'Good afternoon';
+  return 'Good evening';
 }
 
 function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatient, onGoto, onFilterPatients, onMessage }: {
@@ -235,35 +236,35 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
         <div className="absolute -right-6 -top-6 w-32 h-32 rounded-full bg-white/10" />
         <div className="absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-white/10" />
         <div className="relative">
-          <p className="text-xs font-semibold text-white/80">{greeting()}፣</p>
+          <p className="text-xs font-semibold text-white/80">{greeting()},</p>
           <p className="text-xl font-extrabold mt-0.5">{firstName}</p>
-          <p className="text-xs text-white/80 mt-1">{user.specialty || 'የጤና ባለሙያ'}{user.facility_name && ` · ${user.facility_name}`}</p>
+          <p className="text-xs text-white/80 mt-1">{user.specialty || 'Clinician'}{user.facility_name && ` · ${user.facility_name}`}</p>
           <p className="text-sm font-bold mt-3">
-            {counts.today > 0 ? `ዛሬ ${counts.today} ቀጠሮ አለዎት` : 'ዛሬ ምንም ቀጠሮ የለም'}
-            {counts.followup > 0 && ` · ${counts.followup} ክትትል ያስፈልጋቸዋል`}
+            {counts.today > 0 ? `You have ${counts.today} visit${counts.today === 1 ? '' : 's'} today` : 'No visits today'}
+            {counts.followup > 0 && ` · ${counts.followup} need follow-up`}
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="በክትትል ላይ" value={counts.active} icon={Users} onClick={() => onFilterPatients('all')} />
-        <StatCard label="የዛሬ ቀጠሮ" value={counts.today} icon={CalendarCheck2} tone="info" onClick={() => onGoto('appointments')} />
-        <StatCard label="በ7 ቀናት ውስጥ" value={counts.week} icon={CalendarClock} tone="neutral" onClick={() => onFilterPatients('week')} />
-        <StatCard label="ክትትል ያስፈልጋል" value={counts.followup} icon={AlertTriangle} tone="danger" onClick={() => onFilterPatients('followup')} />
+        <StatCard label="In active care" value={counts.active} icon={Users} onClick={() => onFilterPatients('all')} />
+        <StatCard label="Today's visits" value={counts.today} icon={CalendarCheck2} tone="info" onClick={() => onGoto('appointments')} />
+        <StatCard label="Next 7 days" value={counts.week} icon={CalendarClock} tone="neutral" onClick={() => onFilterPatients('week')} />
+        <StatCard label="Need follow-up" value={counts.followup} icon={AlertTriangle} tone="danger" onClick={() => onFilterPatients('followup')} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">
         <Card>
-          <CardHeader icon={CalendarCheck2} title="የዛሬ ቀጠሮዎች" subtitle="መጡ ወይስ አልመጡም? ምልክት ያድርጉ" />
+          <CardHeader icon={CalendarCheck2} title="Today's visits" subtitle="Mark whether each mother attended" />
           {todays.length === 0 ? (
-            <EmptyState icon={CalendarDays} title="ዛሬ የታቀደ ቀጠሮ የለም" hint="የሚመጡ ቀጠሮዎችን በ«ቀጠሮዎች» ገጽ ይመልከቱ።" />
+            <EmptyState icon={CalendarDays} title="No visits planned for today" hint="See upcoming visits on the Appointments tab." />
           ) : (
             <ul className="divide-y divide-slate-100">
               {todays.map(({ entry, visit }) => (
                 <li key={`${entry.row.id}-${visit.week}`} className="px-4 py-3 flex items-center gap-3">
                   <button type="button" onClick={() => onOpenPatient(entry.row.id)} className="min-w-0 flex-1 text-left">
                     <p className="text-sm font-semibold text-slate-900 truncate">{entry.row.name}</p>
-                    <p className="text-[11px] text-slate-500">ሳምንት {visit.week} · {entry.row.phone}</p>
+                    <p className="text-[11px] text-slate-500">Week {visit.week} · {entry.row.phone}</p>
                   </button>
                   <VisitActions patientId={entry.row.id} patientName={entry.row.name} visit={visit} onChanged={onChanged} compact />
                 </li>
@@ -275,14 +276,14 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
         <Card>
           <CardHeader
             icon={AlertTriangle}
-            title="ክትትል የሚያስፈልጋቸው"
-            subtitle="ቀጠሮ ያመለጣቸው ወይም ያልተረጋገጠ"
+            title="Need follow-up"
+            subtitle="Missed or unconfirmed visits"
             action={followUps.length > 0 ? (
-              <Button variant="soft" size="sm" icon={Send} onClick={() => onMessage(followUps.map(e => e.row.id), 'missed')}>ለሁሉም መልዕክት</Button>
+              <Button variant="soft" size="sm" icon={Send} onClick={() => onMessage(followUps.map(e => e.row.id), 'missed')}>Message all</Button>
             ) : undefined}
           />
           {followUps.length === 0 ? (
-            <EmptyState icon={CheckCircle2} title="ሁሉም ታካሚዎች በሰዓቱ ናቸው" />
+            <EmptyState icon={CheckCircle2} title="All patients are on track" />
           ) : (
             <ul className="divide-y divide-slate-100">
               {followUps.slice(0, 8).map(e => {
@@ -295,7 +296,7 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
                         <p className="text-[11px] text-red-600 truncate">
-                          {missed ? `ሳምንት ${missed.week} አምልጧል${missed.record?.missed_reason ? ` — ${missed.record.missed_reason}` : ''}` : overdue ? `ሳምንት ${overdue.week} (${relativeDayLabel(overdue.date)}) — ያልተረጋገጠ` : ''}
+                          {missed ? `Missed week ${missed.week}${missed.record?.missed_reason ? ` — ${missedReasonLabel(missed.record.missed_reason)}` : ''}` : overdue ? `Week ${overdue.week} (${relativeDayLabel(overdue.date)}) — unconfirmed` : ''}
                         </p>
                       </div>
                     </button>
@@ -312,11 +313,11 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
         <Card>
           <CardHeader
             icon={HeartPulse}
-            title="ከፍተኛ ጥንቃቄ"
-            action={counts.risk > highRisk.length ? <Button variant="ghost" size="sm" onClick={() => onFilterPatients('risk')}>ሁሉንም ({counts.risk})</Button> : undefined}
+            title="High risk"
+            action={counts.risk > highRisk.length ? <Button variant="ghost" size="sm" onClick={() => onFilterPatients('risk')}>All ({counts.risk})</Button> : undefined}
           />
           {highRisk.length === 0 ? (
-            <EmptyState icon={HeartPulse} title="የጥንቃቄ ማስታወሻ ያላቸው ታካሚዎች የሉም" />
+            <EmptyState icon={HeartPulse} title="No patients with risk notes" />
           ) : (
             <ul className="divide-y divide-slate-100">
               {highRisk.map(e => (
@@ -324,7 +325,7 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
                   <button type="button" onClick={() => onOpenPatient(e.row.id)} className="w-full px-4 py-3 text-left hover:bg-slate-50">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-slate-900 truncate">{e.row.name}</p>
-                      <Badge tone="accent">{e.insight.gaWeeks} ሳምንት</Badge>
+                      <Badge tone="accent">{e.insight.gaWeeks} weeks</Badge>
                     </div>
                     <p className="text-[11px] text-amber-700 truncate mt-0.5">{e.row.risk_notes}</p>
                   </button>
@@ -338,15 +339,15 @@ function TodayView({ user, entries, counts, onOpenPatient, onChanged, onAddPatie
           <button type="button" onClick={onAddPatient} className="text-left">
             <Card className="p-4 h-full hover:shadow-md transition-all">
               <UserPlus className={cn('w-6 h-6', theme.text)} />
-              <p className="text-sm font-bold text-slate-900 mt-2">ታካሚ ጨምር</p>
-              <p className="text-[11px] text-slate-500">አዲስ መዝግብ ወይም ያለችን አገናኝ</p>
+              <p className="text-sm font-bold text-slate-900 mt-2">Add patient</p>
+              <p className="text-[11px] text-slate-500">Register new or link existing</p>
             </Card>
           </button>
           <button type="button" onClick={() => onGoto('messages')} className="text-left">
             <Card className="p-4 h-full hover:shadow-md transition-all">
               <Mail className={cn('w-6 h-6', theme.text)} />
-              <p className="text-sm font-bold text-slate-900 mt-2">መልዕክት ላክ</p>
-              <p className="text-[11px] text-slate-500">ለአንድ ወይም ለብዙ ታካሚዎች</p>
+              <p className="text-sm font-bold text-slate-900 mt-2">Send message</p>
+              <p className="text-[11px] text-slate-500">To one or many patients</p>
             </Card>
           </button>
         </div>
@@ -383,28 +384,28 @@ function PatientsView({ entries, counts, filter, onFilterChange, onOpen, onAdd }
   if (entries.length === 0) {
     return (
       <Card>
-        <EmptyState icon={Users} title="ገና ታካሚ የለዎትም" hint="አዲስ ታካሚ ይመዝግቡ ወይም በስልኳ እና በይለፍ ቃሏ ያለችን ታካሚ ያገናኙ።" action={<Button icon={UserPlus} onClick={onAdd}>ታካሚ ጨምር</Button>} />
+        <EmptyState icon={Users} title="You have no patients yet" hint="Register a new patient, or link an existing one with her phone number and password." action={<Button icon={UserPlus} onClick={onAdd}>Add patient</Button>} />
       </Card>
     );
   }
 
   return (
     <div className="space-y-4">
-      <SearchInput value={search} onChange={setSearch} placeholder="በስም፣ በስልክ ወይም በመለያ ቁጥር ፈልግ..." />
+      <SearchInput value={search} onChange={setSearch} placeholder="Search by name, phone or ID number..." />
       <FilterChips
         value={filter}
         onChange={onFilterChange}
         options={[
-          { value: 'all', label: 'ሁሉም', count: entries.length },
-          { value: 'followup', label: 'ክትትል ያስፈልጋል', count: counts.followup },
-          { value: 'week', label: 'በዚህ ሳምንት', count: counts.week },
-          { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: counts.risk },
-          { value: 'term', label: '36+ ሳምንት', count: counts.term },
-          ...(counts.nodates ? [{ value: 'nodates' as PatientFilter, label: 'ቀን ያልተመዘገበ', count: counts.nodates }] : [])
+          { value: 'all', label: 'All', count: entries.length },
+          { value: 'followup', label: 'Needs follow-up', count: counts.followup },
+          { value: 'week', label: 'This week', count: counts.week },
+          { value: 'risk', label: 'High risk', count: counts.risk },
+          { value: 'term', label: '36+ weeks', count: counts.term },
+          ...(counts.nodates ? [{ value: 'nodates' as PatientFilter, label: 'No dates', count: counts.nodates }] : [])
         ]}
       />
       {list.length === 0 ? (
-        <Card><EmptyState icon={Users} title="ምንም ታካሚ አልተገኘም" /></Card>
+        <Card><EmptyState icon={Users} title="No patients found" /></Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {list.map(({ row, insight }) => (
@@ -414,12 +415,12 @@ function PatientsView({ entries, counts, filter, onFilterChange, onOpen, onAdd }
                   <Avatar name={row.name} />
                   <div className="min-w-0 flex-1">
                     <p className="font-bold text-slate-900 truncate">{row.name}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{row.phone}{row.age && ` · ${row.age} ዓመት`}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{row.phone}{row.age && ` · ${row.age} years`}</p>
                   </div>
                   {insight.hasDates && (
                     <div className={cn('text-center px-2.5 py-1 rounded-xl shrink-0', theme.soft)}>
                       <p className={cn('text-base font-extrabold leading-none', theme.textStrong)}>{insight.gaWeeks}</p>
-                      <p className={cn('text-[9px] font-bold', theme.text)}>ሳምንት</p>
+                      <p className={cn('text-[9px] font-bold', theme.text)}>Week</p>
                     </div>
                   )}
                 </div>
@@ -429,12 +430,12 @@ function PatientsView({ entries, counts, filter, onFilterChange, onOpen, onAdd }
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5 mt-3">
-                  {insight.needsFollowUp && <Badge tone="danger">ክትትል ያስፈልጋል</Badge>}
-                  {insight.isHighRisk && <Badge tone="warning"><AlertTriangle className="w-3 h-3" /> ጥንቃቄ</Badge>}
-                  {!insight.hasDates && <Badge>ቀን ያልተመዘገበ</Badge>}
+                  {insight.needsFollowUp && <Badge tone="danger">Needs follow-up</Badge>}
+                  {insight.isHighRisk && <Badge tone="warning"><AlertTriangle className="w-3 h-3" /> High risk</Badge>}
+                  {!insight.hasDates && <Badge>No dates</Badge>}
                   {insight.nextVisit && (
                     <span className="text-[11px] text-slate-500 ml-auto">
-                      ቀጣይ፡ <strong className="text-slate-700">{relativeDayLabel(insight.nextVisit.date)}</strong>
+                      Next: <strong className="text-slate-700">{relativeDayLabel(insight.nextVisit.date)}</strong>
                     </span>
                   )}
                 </div>
@@ -493,9 +494,9 @@ function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entr
         onChange={(m) => { setMode(m); setDay(null); }}
         className="max-w-xl"
         options={[
-          { value: 'upcoming', label: `የሚመጡ (${upcoming.length})` },
-          { value: 'action', label: `እርምጃ የሚሹ (${action.length})` },
-          { value: 'done', label: 'የተጠናቀቁ' }
+          { value: 'upcoming', label: `Upcoming (${upcoming.length})` },
+          { value: 'action', label: `Needs action (${action.length})` },
+          { value: 'done', label: 'Completed' }
         ]}
       />
 
@@ -514,7 +515,7 @@ function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entr
                   (s.date.getDay() === 0 || s.date.getDay() === 6) && !active && 'bg-slate-50 text-slate-400'
                 )}
               >
-                <span className={cn('block text-[10px] font-semibold', active ? 'text-white/80' : 'text-slate-500')}>{WEEKDAYS_AM[s.date.getDay()].slice(0, 3)}</span>
+                <span className={cn('block text-[10px] font-semibold', active ? 'text-white/80' : 'text-slate-500')}>{WEEKDAYS[s.date.getDay()]}</span>
                 <span className="block text-lg font-extrabold leading-tight">{s.date.getDate()}</span>
                 <span className={cn('block text-[10px] font-bold', active ? 'text-white' : s.count ? theme.text : 'text-slate-300')}>{s.count || '·'}</span>
               </button>
@@ -527,7 +528,7 @@ function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entr
         <Card>
           <EmptyState
             icon={mode === 'action' ? CheckCircle2 : CalendarDays}
-            title={mode === 'upcoming' ? (day === null ? 'በሚቀጥሉት 30 ቀናት ቀጠሮ የለም' : 'በዚህ ቀን ቀጠሮ የለም') : mode === 'action' ? 'እርምጃ የሚሻ ቀጠሮ የለም' : 'ገና የተጠናቀቀ ቀጠሮ አልተመዘገበም'}
+            title={mode === 'upcoming' ? (day === null ? 'No visits in the next 30 days' : 'No visits on this day') : mode === 'action' ? 'No visits need action' : 'No completed visits recorded yet'}
           />
         </Card>
       ) : (
@@ -544,17 +545,17 @@ function AppointmentsView({ entries, onOpenPatient, onChanged }: { entries: Entr
                     <li key={`${entry.row.id}-${visit.week}`} className="px-4 py-3 flex items-center gap-3">
                       <button type="button" onClick={() => onOpenPatient(entry.row.id)} className="min-w-0 flex-1 text-left flex items-center gap-3">
                         <span className="w-10 text-center shrink-0">
-                          <span className="block text-[10px] text-slate-400 font-semibold">ሳምንት</span>
+                          <span className="block text-[10px] text-slate-400 font-semibold">Week</span>
                           <span className="block text-base font-extrabold text-slate-800 leading-none">{visit.week}</span>
                         </span>
                         <span className="min-w-0">
                           <span className="block text-sm font-semibold text-slate-900 truncate">{entry.row.name}</span>
                           <span className="flex flex-wrap items-center gap-1 mt-0.5">
                             <VisitStateBadge visit={visit} />
-                            {visit.isShifted && <Badge tone="info">ተሸጋግሯል</Badge>}
-                            {entry.insight.isHighRisk && <Badge tone="warning">ጥንቃቄ</Badge>}
+                            {visit.isShifted && <Badge tone="info">Shifted</Badge>}
+                            {entry.insight.isHighRisk && <Badge tone="warning">High risk</Badge>}
                           </span>
-                          {visit.record?.missed_reason && <span className="block text-[11px] text-red-600 mt-0.5 truncate">{visit.record.missed_reason}</span>}
+                          {visit.record?.missed_reason && <span className="block text-[11px] text-red-600 mt-0.5 truncate">{missedReasonLabel(visit.record.missed_reason)}</span>}
                         </span>
                       </button>
                       {mode === 'action' && (
@@ -624,15 +625,15 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     if (recipients.length === 0 || !title.trim() || !message.trim()) return;
-    if (recipients.length > 1 && !window.confirm(`መልዕክቱ ለ${recipients.length} ታካሚዎች ይላካል። ይቀጥሉ?`)) return;
+    if (recipients.length > 1 && !window.confirm(`This message will be sent to ${recipients.length} patients. Continue?`)) return;
     setSending(true);
     try {
       const res = await api.sendBulkReminder({ patient_ids: recipients, title: title.trim(), message: message.trim(), reminder_type: type });
-      toast(`መልዕክቱ ለ${res.sent.length} ታካሚዎች ተልኳል`);
+      toast(`Message sent to ${res.sent.length} patient${res.sent.length === 1 ? '' : 's'}`);
       setMessage('');
       onSent();
     } catch (err: any) {
-      toast(err.message || 'መላክ አልተቻለም', 'danger');
+      toast(err.message || 'Could not send', 'danger');
     } finally {
       setSending(false);
     }
@@ -659,29 +660,29 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start">
       <Card>
-        <CardHeader icon={Send} title="አዲስ መልዕክት" subtitle="ታካሚዎች በመተግበሪያው ውስጥ ያዩታል" />
+        <CardHeader icon={Send} title="New message" subtitle="Patients see it in the app" />
         <form onSubmit={send} className="p-4 space-y-4">
           <div>
-            <p className="text-xs font-semibold text-slate-700 mb-1.5">ለማን?</p>
+            <p className="text-xs font-semibold text-slate-700 mb-1.5">To whom?</p>
             <FilterChips
               value={audience}
               onChange={(a) => { setAudience(a); if (a === 'custom') setPickerOpen(true); }}
               options={[
-                { value: 'all', label: 'ሁሉም', count: audiences.all.length },
-                { value: 'followup', label: 'ክትትል የሚያስፈልጋቸው', count: audiences.followup.length },
-                { value: 'week', label: 'በዚህ ሳምንት ቀጠሮ', count: audiences.week.length },
-                { value: 'risk', label: 'ከፍተኛ ጥንቃቄ', count: audiences.risk.length },
-                { value: 'custom', label: 'የመረጥኳቸው', count: custom.size }
+                { value: 'all', label: 'All', count: audiences.all.length },
+                { value: 'followup', label: 'Need follow-up', count: audiences.followup.length },
+                { value: 'week', label: 'Visit this week', count: audiences.week.length },
+                { value: 'risk', label: 'High risk', count: audiences.risk.length },
+                { value: 'custom', label: 'Selected', count: custom.size }
               ]}
             />
             {audience === 'custom' && (
               <button type="button" onClick={() => setPickerOpen(true)} className={cn('mt-2 text-xs font-bold', theme.text)}>
-                ታካሚዎችን ምረጥ ({custom.size}) →
+                Choose patients ({custom.size}) →
               </button>
             )}
           </div>
           <div>
-            <p className="text-xs font-semibold text-slate-700 mb-1.5">ዝግጁ መልዕክቶች</p>
+            <p className="text-xs font-semibold text-slate-700 mb-1.5">Templates (sent in Amharic)</p>
             <div className="flex gap-2 overflow-x-auto md:overflow-visible md:flex-wrap no-scrollbar -mx-1 px-1">
               {MESSAGE_TEMPLATES.map(t => (
                 <button key={t.key} type="button" onClick={() => applyTemplate(t.key)}
@@ -692,46 +693,46 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
             </div>
           </div>
           <div className="grid grid-cols-[1fr_auto] gap-2">
-            <Field label="ርዕስ" required>
+            <Field label="Title" required>
               <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} required />
             </Field>
-            <Field label="አይነት">
+            <Field label="Type">
               <select className={inputCls} value={type} onChange={(e) => setType(e.target.value as MessageType)}>
                 {(Object.keys(MESSAGE_TYPE_LABEL) as MessageType[]).map(t => <option key={t} value={t}>{MESSAGE_TYPE_LABEL[t]}</option>)}
               </select>
             </Field>
           </div>
-          <Field label="መልዕክት" required hint={`${message.length} ፊደላት`}>
-            <textarea className={inputCls} rows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="መልዕክትዎን እዚህ ይጻፉ..." required />
+          <Field label="Message" required hint={`${message.length} characters`}>
+            <textarea className={inputCls} rows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Write your message here..." required />
           </Field>
           <Button type="submit" size="lg" icon={Send} className="w-full" disabled={sending || recipients.length === 0 || !message.trim()}>
-            {sending ? 'በመላክ ላይ...' : `ላክ (${recipients.length})`}
+            {sending ? 'Sending...' : `Send (${recipients.length})`}
           </Button>
         </form>
       </Card>
 
       <Card>
-        <CardHeader icon={MessageSquare} title="የተላኩ መልዕክቶች" subtitle={`${sent.length} በአጠቃላይ`} />
+        <CardHeader icon={MessageSquare} title="Sent messages" subtitle={`${sent.length} in total`} />
         <div className="p-3 border-b border-slate-100">
-          <SearchInput value={historySearch} onChange={setHistorySearch} placeholder="በመልዕክት ወይም በታካሚ ስም ፈልግ..." />
+          <SearchInput value={historySearch} onChange={setHistorySearch} placeholder="Search by message or patient name..." />
         </div>
         {history.length === 0 ? (
-          <EmptyState icon={MessageSquare} title="ገና መልዕክት አልላኩም" />
+          <EmptyState icon={MessageSquare} title="You have not sent any messages yet" />
         ) : (
           <ul className="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
             {history.map(g => (
               <li key={g.key} className="px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-bold text-slate-900 truncate">{g.first.title}</p>
-                  <span className="text-[10px] text-slate-400 shrink-0">{formatEC(new Date(g.first.created_at))}</span>
+                  <span className="text-[10px] text-slate-400 shrink-0">{formatECEn(new Date(g.first.created_at))}</span>
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{g.first.message}</p>
                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                   <Badge>{MESSAGE_TYPE_LABEL[g.first.reminder_type as MessageType] || g.first.reminder_type}</Badge>
                   <span className="text-[11px] text-slate-500 truncate max-w-[60%]">
-                    {g.names.length === 1 ? g.names[0] : `${g.names.length} ታካሚዎች`}
+                    {g.names.length === 1 ? g.names[0] : `${g.names.length} patients`}
                   </span>
-                  <span className="text-[10px] text-slate-400 ml-auto">{g.read}/{g.names.length} ታይቷል</span>
+                  <span className="text-[10px] text-slate-400 ml-auto">{g.read}/{g.names.length} read</span>
                 </div>
               </li>
             ))}
@@ -742,19 +743,19 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
       <Sheet
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
-        title="ታካሚዎችን ይምረጡ"
-        subtitle={`${custom.size} ተመርጠዋል`}
+        title="Choose patients"
+        subtitle={`${custom.size} selected`}
         footer={
           <div className="flex gap-2">
             <Button variant="secondary" className="flex-1" onClick={() => setCustom(custom.size === entries.length ? new Set() : new Set(entries.map(e => e.row.id)))}>
-              {custom.size === entries.length ? 'ሁሉንም አንሳ' : 'ሁሉንም ምረጥ'}
+              {custom.size === entries.length ? 'Clear all' : 'Select all'}
             </Button>
-            <Button className="flex-1" onClick={() => setPickerOpen(false)}>ጨርሻለሁ</Button>
+            <Button className="flex-1" onClick={() => setPickerOpen(false)}>Done</Button>
           </div>
         }
       >
         <div className="space-y-3">
-          <SearchInput value={pickerSearch} onChange={setPickerSearch} placeholder="ፈልግ..." />
+          <SearchInput value={pickerSearch} onChange={setPickerSearch} placeholder="Search..." />
           <ul className="space-y-1.5">
             {pickerList.map(e => {
               const checked = custom.has(e.row.id);
@@ -775,7 +776,7 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
                       <span className="block text-sm font-semibold text-slate-900 truncate">{e.row.name}</span>
                       <span className="block text-[11px] text-slate-500">{e.row.phone}</span>
                     </span>
-                    {e.insight.needsFollowUp && <Badge tone="danger">ክትትል</Badge>}
+                    {e.insight.needsFollowUp && <Badge tone="danger">Follow-up</Badge>}
                   </label>
                 </li>
               );
@@ -791,14 +792,14 @@ function MessagesView({ entries, sent, preset, onPresetUsed, onSent }: {
 function AddPatientSheet({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
   const [mode, setMode] = useState<'new' | 'link'>('new');
   return (
-    <Sheet open={open} onClose={onClose} title="ታካሚ ጨምር" wide>
+    <Sheet open={open} onClose={onClose} title="Add patient" wide>
       <div className="space-y-4">
         <Segmented
           value={mode}
           onChange={setMode}
           options={[
-            { value: 'new', label: 'አዲስ መዝግብ', icon: UserPlus },
-            { value: 'link', label: 'ያለችን አገናኝ', icon: Link2 }
+            { value: 'new', label: 'Register new', icon: UserPlus },
+            { value: 'link', label: 'Link existing', icon: Link2 }
           ]}
         />
         {mode === 'new' ? (
@@ -832,10 +833,10 @@ function LinkPatientForm({ onLinked }: { onLinked: () => void }) {
     setBusy(true);
     try {
       await api.addPatientByCredentials(phone.trim(), password, notes.trim() || undefined);
-      toast('ታካሚዋ ወደ ዝርዝርዎ ተጨምራለች');
+      toast('Patient added to your list');
       onLinked();
     } catch (err: any) {
-      setError(err.message || 'ማገናኘት አልተቻለም');
+      setError(err.message || 'Could not link the patient');
     } finally {
       setBusy(false);
     }
@@ -843,18 +844,18 @@ function LinkPatientForm({ onLinked }: { onLinked: () => void }) {
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      <Alert tone="info">ታካሚዋ በመተግበሪያው ቀድማ ከተመዘገበች፣ ፈቃዷን ለማረጋገጥ ስልኳን እና የይለፍ ቃሏን እንድታስገባ ይጠይቋት።</Alert>
+      <Alert tone="info">If the mother already registered in the app, ask her to enter her phone number and password to confirm her consent.</Alert>
       {error && <Alert tone="danger">{error}</Alert>}
-      <Field label="የታካሚው ስልክ ቁጥር" required>
+      <Field label="Patient's phone number" required>
         <input className={inputCls} type="tel" inputMode="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="09..." />
       </Field>
-      <Field label="የታካሚው የይለፍ ቃል" required>
+      <Field label="Patient's password" required>
         <input className={inputCls} type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
       </Field>
-      <Field label="ማስታወሻ">
+      <Field label="Notes">
         <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
-      <Button type="submit" size="lg" icon={Link2} className="w-full" disabled={busy}>{busy ? 'በማገናኘት ላይ...' : 'አገናኝ'}</Button>
+      <Button type="submit" size="lg" icon={Link2} className="w-full" disabled={busy}>{busy ? 'Linking...' : 'Link patient'}</Button>
     </form>
   );
 }
@@ -874,14 +875,14 @@ function SettingsView({ user, holidays, onHolidaysChange, onUserUpdated }: {
         onChange={setSection}
         className="max-w-md"
         options={[
-          { value: 'account', label: 'የእኔ አካውንት', icon: UserCog },
-          { value: 'holidays', label: 'በዓላት', icon: CalendarDays }
+          { value: 'account', label: 'My account', icon: UserCog },
+          { value: 'holidays', label: 'Holidays', icon: CalendarDays }
         ]}
       />
       {section === 'account' && <AccountSettings user={user} onUserUpdated={onUserUpdated} />}
       {section === 'holidays' && (
         <>
-          <p className="text-xs text-slate-500 px-1">በዓላትን የሚጨምረው የሲስተም አስተዳዳሪው ነው። እዚህ የሚታዩት ቀናት ቀጠሮዎችን ለማሸጋገር ያገለግላሉ።</p>
+          <p className="text-xs text-slate-500 px-1">Holidays are added by the system administrator. The dates shown here are used to move visits.</p>
           <HolidaySettings holidays={holidays} onHolidaysChange={onHolidaysChange} editable={false} />
         </>
       )}
