@@ -67,6 +67,17 @@ export function fromEC(year: number, month: number, day: number): Date {
   return new Date(gYear, gMonth - 1, gDay);
 }
 
+export const MONTH_NAMES_EN = [
+  'Meskerem', 'Tikimt', 'Hidar', 'Tahsas', 'Tir', 'Yekatit',
+  'Megabit', 'Miyazia', 'Ginbot', 'Sene', 'Hamle', 'Nehase', 'Pagume'
+];
+
+/** Ethiopian date with transliterated month names, e.g. "Tahsas 9, 2019 EC". */
+export function formatECEn(date: Date): string {
+  const ec = toEC(date);
+  return `${MONTH_NAMES_EN[ec.month - 1]} ${ec.day}, ${ec.year} EC`;
+}
+
 export function formatEC(date: Date): string {
   const ec = toEC(date);
   return `${MONTH_NAMES_AM[ec.month - 1]} ${ec.day}, ${ec.year}`;

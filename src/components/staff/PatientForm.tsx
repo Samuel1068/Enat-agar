@@ -17,7 +17,7 @@ interface Created { name: string; phone: string; password?: string }
  * Patient registration used by both portals.
  * Admins may pick the clinician; clinicians always register onto their own list.
  */
-export function PatientForm({ clinicians, onSubmit, submitLabel = 'ታካሚውን መዝግብ' }: {
+export function PatientForm({ clinicians, onSubmit, submitLabel = 'Register patient' }: {
   clinicians?: AdminClinicianRow[];
   onSubmit: (payload: NewPatientPayload & { clinician_id?: number }) => Promise<{ tempPassword?: string }>;
   submitLabel?: string;
@@ -60,17 +60,17 @@ export function PatientForm({ clinicians, onSubmit, submitLabel = 'ታካሚው�
     e.preventDefault();
     setError(null);
     if (!PHONE_PATTERN.test(phone.trim())) {
-      setError('ትክክለኛ ስልክ ቁጥር ያስገቡ (ለምሳሌ 0911234567)');
+      setError('Enter a valid phone number (e.g. 0911234567)');
       return;
     }
     if (password && password.length < 6) {
-      setError('የይለፍ ቃል ቢያንስ 6 ፊደል መሆን አለበት');
+      setError('The password must be at least 6 characters');
       return;
     }
     if (method === 'ga') {
       const w = Number(gaWeeks);
       if (!gaWeeks || isNaN(w) || w < 1 || w > 42) {
-        setError('የእርግዝና ሳምንት ከ1 እስከ 42 መሆን አለበት');
+        setError('Gestational week must be between 1 and 42');
         return;
       }
     }
@@ -99,7 +99,7 @@ export function PatientForm({ clinicians, onSubmit, submitLabel = 'ታካሚው�
       const res = await onSubmit(payload);
       setCreated({ name: payload.name, phone: payload.phone, password: res.tempPassword || password });
     } catch (err: any) {
-      setError(err.message || 'ታካሚውን መመዝገብ አልተቻለም');
+      setError(err.message || 'Could not register the patient');
     } finally {
       setSaving(false);
     }
@@ -110,8 +110,8 @@ export function PatientForm({ clinicians, onSubmit, submitLabel = 'ታካሚው�
       <CredentialNotice name={created.name} phone={created.phone} password={created.password} onDone={reset} />
     ) : (
       <div className="space-y-3">
-        <Alert tone="success">{created.name} ተመዝግቧል።</Alert>
-        <Button onClick={reset}>ሌላ ታካሚ መዝግብ</Button>
+        <Alert tone="success">{created.name} has been registered.</Alert>
+        <Button onClick={reset}>Register another patient</Button>
       </div>
     );
   }
@@ -121,107 +121,107 @@ export function PatientForm({ clinicians, onSubmit, submitLabel = 'ታካሚው�
       {error && <Alert tone="danger">{error}</Alert>}
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">የግል መረጃ</legend>
-        <Field label="ሙሉ ስም" required>
-          <input className={inputCls} required value={name} onChange={(e) => setName(e.target.value)} placeholder="ለምሳሌ፡ ጽዮን ተስፋዬ" autoComplete="off" />
+        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Personal details</legend>
+        <Field label="Full name" required>
+          <input className={inputCls} required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Tsion Tesfaye" autoComplete="off" />
         </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="ስልክ ቁጥር" required>
+          <Field label="Phone number" required>
             <input className={inputCls} required type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="09..." autoComplete="off" />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="እድሜ">
+            <Field label="Age">
               <input className={inputCls} type="number" inputMode="numeric" min={10} max={60} value={age} onChange={(e) => setAge(e.target.value)} placeholder="24" />
             </Field>
-            <Field label="መለያ ቁጥር (MRN)">
-              <input className={inputCls} value={idNumber} onChange={(e) => setIdNumber(e.target.value)} placeholder="አማራጭ" />
+            <Field label="ID number (MRN)">
+              <input className={inputCls} value={idNumber} onChange={(e) => setIdNumber(e.target.value)} placeholder="Optional" />
             </Field>
           </div>
         </div>
-        <Field label="የአደጋ ጊዜ ተጠሪ" hint="ስም እና ስልክ (አማራጭ)">
-          <input className={inputCls} value={emergency} onChange={(e) => setEmergency(e.target.value)} placeholder="ለምሳሌ፡ ባለቤት — 0912..." />
+        <Field label="Emergency contact" hint="Name and phone (optional)">
+          <input className={inputCls} value={emergency} onChange={(e) => setEmergency(e.target.value)} placeholder="e.g. Husband — 0912..." />
         </Field>
       </fieldset>
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">የእርግዝና ቀን</legend>
+        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Pregnancy dating</legend>
         <Segmented
           value={method}
           onChange={setMethod}
           options={[
-            { value: 'lnmp', label: 'የመጨረሻ የወር አበባ (LNMP)' },
-            { value: 'ga', label: 'በአልትራሳውንድ (GA)' }
+            { value: 'lnmp', label: 'Last menstrual period (LNMP)' },
+            { value: 'ga', label: 'Ultrasound (GA)' }
           ]}
         />
         {method === 'lnmp' ? (
-          <EthiopianDatePicker label="የመጨረሻ የወር አበባ ቀን" value={lnmp} onChange={setLnmp} />
+          <EthiopianDatePicker english label="LNMP date" value={lnmp} onChange={setLnmp} />
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="ሳምንት" required>
+              <Field label="Weeks" required>
                 <input className={inputCls} type="number" inputMode="numeric" min={1} max={42} value={gaWeeks} onChange={(e) => setGaWeeks(e.target.value)} placeholder="16" />
               </Field>
-              <Field label="ቀን">
+              <Field label="Days">
                 <input className={inputCls} type="number" inputMode="numeric" min={0} max={6} value={gaDays} onChange={(e) => setGaDays(e.target.value)} />
               </Field>
             </div>
-            <EthiopianDatePicker label="የተለካበት ቀን" value={gaDate} onChange={setGaDate} />
+            <EthiopianDatePicker english label="Date measured" value={gaDate} onChange={setGaDate} />
           </div>
         )}
         {preview?.hasDates && (
           <div className="p-3 rounded-xl bg-slate-100 text-xs text-slate-700 flex items-start gap-2">
             <CalendarDays className="w-4 h-4 shrink-0 mt-px text-slate-500" />
             <div>
-              ዛሬ <strong>{preview.gaWeeks} ሳምንት ከ{preview.gaDays} ቀን</strong>
-              {preview.edd && <> · የመውለጃ ቀን <strong>{formatDual(preview.edd)}</strong></>}
-              {preview.nextVisit && <><br />ቀጣይ ቀጠሮ፡ ሳምንት {preview.nextVisit.week} — {formatDual(preview.nextVisit.date, true)}</>}
-              {preview.gaWeeks >= 43 && <><br /><span className="text-red-600 font-semibold">ቀኑ ከ42 ሳምንት በላይ ነው፤ እባክዎ ያረጋግጡ።</span></>}
+              Today: <strong>{preview.gaWeeks} weeks {preview.gaDays} days</strong>
+              {preview.edd && <> · Due date <strong>{formatDual(preview.edd)}</strong></>}
+              {preview.nextVisit && <><br />Next visit: week {preview.nextVisit.week} — {formatDual(preview.nextVisit.date, true)}</>}
+              {preview.gaWeeks >= 43 && <><br /><span className="text-red-600 font-semibold">This is more than 42 weeks; please check the date.</span></>}
             </div>
           </div>
         )}
       </fieldset>
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">የህክምና መረጃ</legend>
+        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Clinical details</legend>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="የደም አይነት">
+          <Field label="Blood group">
             <select className={inputCls} value={bloodType} onChange={(e) => setBloodType(e.target.value)}>
-              <option value="">ያልታወቀ</option>
+              <option value="">Unknown</option>
               {BLOOD_TYPES.map(b => <option key={b} value={b}>{b}</option>)}
             </select>
           </Field>
           <Field label="Rh Factor">
             <select className={inputCls} value={rh} onChange={(e) => setRh(e.target.value)}>
-              <option value="">ያልታወቀ</option>
-              <option value="+">ፖዘቲቭ (+)</option>
-              <option value="-">ኔጌቲቭ (-)</option>
+              <option value="">Unknown</option>
+              <option value="+">Positive (+)</option>
+              <option value="-">Negative (-)</option>
             </select>
           </Field>
         </div>
-        <Field label="የጥንቃቄ ማስታወሻ" hint="ይህ ሲሞላ ታካሚዋ 'ከፍተኛ ጥንቃቄ' ተብላ ትለያለች">
-          <textarea className={inputCls} rows={2} value={riskNotes} onChange={(e) => setRiskNotes(e.target.value)} placeholder="አለርጂ፣ የደም ግፊት፣ ስኳር፣ ቀድሞ የቀዶ ጥገና ወሊድ..." />
+        <Field label="Risk notes" hint="Filling this in marks the mother as high risk">
+          <textarea className={inputCls} rows={2} value={riskNotes} onChange={(e) => setRiskNotes(e.target.value)} placeholder="Allergies, hypertension, diabetes, previous C-section..." />
         </Field>
       </fieldset>
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">አካውንት</legend>
+        <legend className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Account</legend>
         {clinicians && (
-          <Field label="የሚከታተላት ባለሙያ" hint="በኋላም መመደብ ይቻላል">
+          <Field label="Assigned clinician" hint="Can also be assigned later">
             <select className={inputCls} value={clinicianId} onChange={(e) => setClinicianId(e.target.value)}>
-              <option value="">— ገና አልተመደበም —</option>
+              <option value="">— Not assigned yet —</option>
               {clinicians.filter(c => c.is_active !== false).map(c => (
                 <option key={c.id} value={c.id}>{c.name} · {c.facility_name || ''} ({c.patient_count})</option>
               ))}
             </select>
           </Field>
         )}
-        <Field label="የይለፍ ቃል" hint="ባዶ ከተተወ ሲስተሙ ጊዜያዊ የይለፍ ቃል ይፈጥራል">
-          <input className={inputCls} type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="በራስ-ሰር ይፈጠር" autoComplete="new-password" />
+        <Field label="Password" hint="Leave blank to generate a temporary password">
+          <input className={inputCls} type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Generate automatically" autoComplete="new-password" />
         </Field>
       </fieldset>
 
       <Button type="submit" size="lg" icon={UserPlus} disabled={saving} className="w-full">
-        {saving ? 'በመመዝገብ ላይ...' : submitLabel}
+        {saving ? 'Registering...' : submitLabel}
       </Button>
     </form>
   );

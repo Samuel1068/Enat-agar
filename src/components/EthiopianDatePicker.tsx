@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { MONTH_NAMES_AM, fromEC, toEC } from '../lib/ethiopian-calendar';
+import { MONTH_NAMES_AM, MONTH_NAMES_EN, fromEC, toEC } from '../lib/ethiopian-calendar';
 
 interface EthiopianDatePickerProps {
   value: string; // ISO date string (Gregorian)
   onChange: (value: string) => void;
   label?: string;
+  /** Month names in English (staff portals) instead of Amharic. */
+  english?: boolean;
 }
 
-export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePickerProps) {
+export function EthiopianDatePicker({ value, onChange, label, english = false }: EthiopianDatePickerProps) {
   const initialDate = value ? new Date(value) : new Date();
   const ec = toEC(initialDate);
 
@@ -62,7 +64,7 @@ export function EthiopianDatePicker({ value, onChange, label }: EthiopianDatePic
           }}
           className="w-full min-w-0 px-2.5 py-3 bg-white border border-border rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-sm"
         >
-          {MONTH_NAMES_AM.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
+          {(english ? MONTH_NAMES_EN : MONTH_NAMES_AM).map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
         </select>
         <select 
           value={year}

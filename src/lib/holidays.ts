@@ -66,3 +66,4 @@ export function presetYMD(preset: HolidayPreset, ecYear: number): string | null 
   const d = preset.dateFor(ecYear);
   return d ? formatLocalYMD(d) : null;
 }
+
