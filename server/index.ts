@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { initDatabase, isConnectedToPostgres, lastPgError, poolConfig } from './db.js';
+import { dataService } from './dataService.js';
 import authRoutes from './routes/auth.js';
 import patientRoutes from './routes/patients.js';
 import clinicianRoutes from './routes/clinicians.js';
@@ -87,6 +88,15 @@ app.use('/api/auth', authRoutes);
 app.use('/api/patients', patientRoutes);
 app.use('/api/clinician', clinicianRoutes);
 app.use('/api/admin', adminRoutes);
+app.get('/api/holidays', async (_req: express.Request, res: express.Response) => {
+  try {
+    const holidays = await dataService.getHolidays();
+    res.json({ holidays });
+  } catch (err: any) {
+    console.error('Public get holidays error:', err);
+    res.status(500).json({ error: 'Failed to retrieve holidays' });
+  }
+});
 app.get('/api/health', handleHealth);
 
 // Catch-all for unmatched /api/* routes — returns JSON 404 instead of HTML

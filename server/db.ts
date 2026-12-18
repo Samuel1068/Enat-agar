@@ -53,6 +53,7 @@ export interface MemoryStore {
   clinician_patients: any[];
   appointments: any[];
   reminders: any[];
+  holidays: any[];
 }
 
 export const memoryStore: MemoryStore = {
@@ -60,7 +61,8 @@ export const memoryStore: MemoryStore = {
   patient_profiles: [],
   clinician_patients: [],
   appointments: [],
-  reminders: []
+  reminders: [],
+  holidays: []
 };
 
 // Seed initial default accounts
@@ -342,6 +344,15 @@ export async function initDatabase() {
         reminder_type VARCHAR(50) DEFAULT 'appointment',
         due_date TIMESTAMP WITH TIME ZONE,
         is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS holidays (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(150) NOT NULL,
+        holiday_date VARCHAR(10) UNIQUE NOT NULL,
+        calendar_type VARCHAR(20) DEFAULT 'ethiopian',
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);

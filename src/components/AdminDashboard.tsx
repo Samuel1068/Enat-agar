@@ -18,23 +18,35 @@ import {
   Clock,
   CheckCircle2,
   Lock,
+  Trash2,
+  Plus,
   X
 } from 'lucide-react';
 import { api } from '../api';
-import { User, AdminStats } from '../types';
-import { formatEC } from '../lib/ethiopian-calendar';
+import { User, AdminStats, CustomHoliday } from '../types';
+import { formatEC, formatLocalYMD, parseLocalYMD, setCustomHolidays } from '../lib/ethiopian-calendar';
+import { EthiopianDatePicker } from './EthiopianDatePicker';
 
 interface AdminDashboardProps {
   currentUser: User;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'patients' | 'clinicians'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'patients' | 'clinicians' | 'holidays'>('overview');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [patients, setPatients] = useState<any[]>([]);
   const [clinicians, setClinicians] = useState<any[]>([]);
+  const [holidays, setHolidays] = useState<CustomHoliday[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+
+  // Holiday management state
+  const [holidayName, setHolidayName] = useState('');
+  const [holidayCalendarType, setHolidayCalendarType] = useState<'ethiopian' | 'gregorian'>('ethiopian');
+  const [holidayDateYMD, setHolidayDateYMD] = useState(() => formatLocalYMD(new Date()));
+  const [holidaySaving, setHolidaySaving] = useState(false);
+  const [holidayError, setHolidayError] = useState<string | null>(null);
+  const [holidaySuccess, setHolidaySuccess] = useState<string | null>(null);
   
   // Expanded clinician dropdown
   const [expandedClinicianId, setExpandedClinicianId] = useState<number | null>(null);
@@ -57,19 +69,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
   const loadData = async () => {
     setLoading(true);
     try {
-      const [statsRes, patientsRes, cliniciansRes] = await Promise.all([
+      const [statsRes, patientsRes, cliniciansRes, holidaysRes] = await Promise.all([
         api.getAdminOverview().catch(() => ({ stats: { totalPatients: 0, totalClinicians: 0, missedAppointments: 0, scheduledAppointments: 0 } })),
         api.getAllPatients().catch(() => ({ patients: [] })),
-        api.getAllClinicians().catch(() => ({ clinicians: [] }))
+        api.getAllClinicians().catch(() => ({ clinicians: [] })),
+        api.getHolidays().catch(() => ({ holidays: [] }))
       ]);
 
       setStats(statsRes.stats);
       setPatients(patientsRes.patients || []);
       setClinicians(cliniciansRes.clinicians || []);
+      const fetchedHolidays = holidaysRes.holidays || [];
+      setHolidays(fetchedHolidays);
+      setCustomHolidays(fetchedHolidays);
     } catch (err: any) {
       console.error('Failed to load admin data', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHolidayError(null);
+    setHolidaySuccess(null);
+
+    if (!holidayName.trim()) {
+      setHolidayError('እባክዎ የበዓሉን ስም ያስገቡ (Holiday name is required)');
+      return;
+    }
+
+    setHolidaySaving(true);
+    try {
+      await api.createHoliday({
+        name: holidayName.trim(),
+        holiday_date: holidayDateYMD,
+        calendar_type: holidayCalendarType
+      });
+      const res = await api.getHolidays();
+      const updated = res.holidays || [];
+      setHolidays(updated);
+      setCustomHolidays(updated);
+      setHolidayName('');
+      setHolidaySuccess('በዓሉ በተሳካ ሁኔታ ተመዝግቧል (Holiday saved)');
+    } catch (err: any) {
+      setHolidayError(err.message || 'በዓሉን መመዝገብ አልተቻለም');
+    } finally {
+      setHolidaySaving(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (id?: number) => {
+    if (!id) return;
+    try {
+      await api.deleteHoliday(id);
+      const updated = holidays.filter(h => h.id !== id);
+      setHolidays(updated);
+      setCustomHolidays(updated);
+    } catch (err: any) {
+      setHolidayError(err.message || 'በዓሉን ማጥፋት አልተቻለም');
     }
   };
 
@@ -138,10 +196,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-gray-100 shadow-sm">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-gray-100 shadow-sm">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-center leading-tight ${
             activeTab === 'overview' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
@@ -150,7 +208,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
         </button>
         <button
           onClick={() => setActiveTab('patients')}
-          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-center leading-tight ${
             activeTab === 'patients' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
@@ -159,12 +217,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
         </button>
         <button
           onClick={() => setActiveTab('clinicians')}
-          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-center leading-tight ${
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-center leading-tight ${
             activeTab === 'clinicians' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
         >
           <Stethoscope className="w-4 h-4 shrink-0" />
           <span>ባለሙያዎች ({clinicians.length})</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('holidays')}
+          className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-center leading-tight ${
+            activeTab === 'holidays' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          <Calendar className="w-4 h-4 shrink-0" />
+          <span>በዓላት ({holidays.length})</span>
         </button>
       </div>
 
@@ -252,6 +319,160 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
         </div>
       )}
 
+      {/* Holidays Tab Content */}
+      {activeTab === 'holidays' && (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+            <div>
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary shrink-0" />
+                <span>የበዓላት ቀን መመዝገቢያ (Add Holiday)</span>
+              </h4>
+              <p className="text-xs text-gray-500 mt-1">
+                በበዓል ቀናት የሚውሉ የANC ቀጠሮዎች በራስ-ሰር ወደ ቀጣዩ የስራ ቀን ይሸጋገራሉ።
+              </p>
+            </div>
+
+            {holidayError && (
+              <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{holidayError}</div>
+            )}
+            {holidaySuccess && (
+              <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{holidaySuccess}</div>
+            )}
+
+            <form onSubmit={handleSaveHoliday} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  የበዓሉ ስም (Holiday Name) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={holidayName}
+                  onChange={(e) => setHolidayName(e.target.value)}
+                  placeholder="ለምሳሌ፡ ገና / ፋሲካ / ኢድ አልፈጥር"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                  የቀን መቁጠሪያ ምርጫ (Calendar Type)
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('ethiopian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'ethiopian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የኢትዮጵያ (Ethiopian)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('gregorian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'gregorian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የግሪጎሪያን (Gregorian)
+                  </button>
+                </div>
+              </div>
+
+              {holidayCalendarType === 'ethiopian' ? (
+                <div className="space-y-1.5">
+                  <EthiopianDatePicker
+                    label="ቀን (በኢትዮጵያ ቀን መቁጠሪያ)"
+                    value={parseLocalYMD(holidayDateYMD).toISOString()}
+                    onChange={(iso) => setHolidayDateYMD(formatLocalYMD(new Date(iso)))}
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Gregorian: <span className="font-semibold text-gray-700">{holidayDateYMD}</span>
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    ቀን (Gregorian Date)
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayDateYMD}
+                    onChange={(e) => e.target.value && setHolidayDateYMD(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Ethiopian: <span className="font-semibold text-gray-700">{formatEC(parseLocalYMD(holidayDateYMD))}</span>
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={holidaySaving}
+                className="w-full py-3 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{holidaySaving ? 'በመመዝገብ ላይ...' : 'በዓሉን መዝግብ (Save Holiday)'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-gray-800">
+                በአስተዳዳሪ የተመዘገቡ በዓላት ({holidays.length})
+              </span>
+              <span className="text-[11px] text-gray-400">EC & GC</span>
+            </div>
+
+            {holidays.length === 0 ? (
+              <div className="p-6 text-center text-xs text-gray-400">
+                እስካሁን ተጨማሪ በዓል አልተመዘገበም። (ቅዳሜ/እሁድ እና ቋሚ ብሔራዊ በዓላት በራስ-ሰር ተካተዋል)
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {holidays.map((h) => {
+                  const dateObj = parseLocalYMD(h.holiday_date);
+                  return (
+                    <div key={h.id || h.holiday_date} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-gray-900 break-words">{h.name}</span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                            {h.calendar_type === 'gregorian' ? 'GC' : 'EC'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-x-2">
+                          <span className="font-semibold text-primary">{formatEC(dateObj)} (EC)</span>
+                          <span>•</span>
+                          <span>{h.holiday_date.slice(0, 10)} (GC)</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHoliday(h.id)}
+                        title="አጥፋ"
+                        className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Patients Tab Content */}
       {activeTab === 'patients' && (
         <div className="space-y-4">
@@ -316,6 +537,160 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Holidays Tab Content */}
+      {activeTab === 'holidays' && (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+            <div>
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary shrink-0" />
+                <span>የበዓላት ቀን መመዝገቢያ (Add Holiday)</span>
+              </h4>
+              <p className="text-xs text-gray-500 mt-1">
+                በበዓል ቀናት የሚውሉ የANC ቀጠሮዎች በራስ-ሰር ወደ ቀጣዩ የስራ ቀን ይሸጋገራሉ።
+              </p>
+            </div>
+
+            {holidayError && (
+              <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{holidayError}</div>
+            )}
+            {holidaySuccess && (
+              <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{holidaySuccess}</div>
+            )}
+
+            <form onSubmit={handleSaveHoliday} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  የበዓሉ ስም (Holiday Name) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={holidayName}
+                  onChange={(e) => setHolidayName(e.target.value)}
+                  placeholder="ለምሳሌ፡ ገና / ፋሲካ / ኢድ አልፈጥር"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                  የቀን መቁጠሪያ ምርጫ (Calendar Type)
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('ethiopian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'ethiopian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የኢትዮጵያ (Ethiopian)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('gregorian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'gregorian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የግሪጎሪያን (Gregorian)
+                  </button>
+                </div>
+              </div>
+
+              {holidayCalendarType === 'ethiopian' ? (
+                <div className="space-y-1.5">
+                  <EthiopianDatePicker
+                    label="ቀን (በኢትዮጵያ ቀን መቁጠሪያ)"
+                    value={parseLocalYMD(holidayDateYMD).toISOString()}
+                    onChange={(iso) => setHolidayDateYMD(formatLocalYMD(new Date(iso)))}
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Gregorian: <span className="font-semibold text-gray-700">{holidayDateYMD}</span>
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    ቀን (Gregorian Date)
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayDateYMD}
+                    onChange={(e) => e.target.value && setHolidayDateYMD(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Ethiopian: <span className="font-semibold text-gray-700">{formatEC(parseLocalYMD(holidayDateYMD))}</span>
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={holidaySaving}
+                className="w-full py-3 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{holidaySaving ? 'በመመዝገብ ላይ...' : 'በዓሉን መዝግብ (Save Holiday)'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-gray-800">
+                በአስተዳዳሪ የተመዘገቡ በዓላት ({holidays.length})
+              </span>
+              <span className="text-[11px] text-gray-400">EC & GC</span>
+            </div>
+
+            {holidays.length === 0 ? (
+              <div className="p-6 text-center text-xs text-gray-400">
+                እስካሁን ተጨማሪ በዓል አልተመዘገበም። (ቅዳሜ/እሁድ እና ቋሚ ብሔራዊ በዓላት በራስ-ሰር ተካተዋል)
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {holidays.map((h) => {
+                  const dateObj = parseLocalYMD(h.holiday_date);
+                  return (
+                    <div key={h.id || h.holiday_date} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-gray-900 break-words">{h.name}</span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                            {h.calendar_type === 'gregorian' ? 'GC' : 'EC'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-x-2">
+                          <span className="font-semibold text-primary">{formatEC(dateObj)} (EC)</span>
+                          <span>•</span>
+                          <span>{h.holiday_date.slice(0, 10)} (GC)</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHoliday(h.id)}
+                        title="አጥፋ"
+                        className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -403,6 +778,160 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Holidays Tab Content */}
+      {activeTab === 'holidays' && (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+            <div>
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary shrink-0" />
+                <span>የበዓላት ቀን መመዝገቢያ (Add Holiday)</span>
+              </h4>
+              <p className="text-xs text-gray-500 mt-1">
+                በበዓል ቀናት የሚውሉ የANC ቀጠሮዎች በራስ-ሰር ወደ ቀጣዩ የስራ ቀን ይሸጋገራሉ።
+              </p>
+            </div>
+
+            {holidayError && (
+              <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs">{holidayError}</div>
+            )}
+            {holidaySuccess && (
+              <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs">{holidaySuccess}</div>
+            )}
+
+            <form onSubmit={handleSaveHoliday} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  የበዓሉ ስም (Holiday Name) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={holidayName}
+                  onChange={(e) => setHolidayName(e.target.value)}
+                  placeholder="ለምሳሌ፡ ገና / ፋሲካ / ኢድ አልፈጥር"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                  የቀን መቁጠሪያ ምርጫ (Calendar Type)
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('ethiopian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'ethiopian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የኢትዮጵያ (Ethiopian)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHolidayCalendarType('gregorian')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-all ${
+                      holidayCalendarType === 'gregorian'
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    የግሪጎሪያን (Gregorian)
+                  </button>
+                </div>
+              </div>
+
+              {holidayCalendarType === 'ethiopian' ? (
+                <div className="space-y-1.5">
+                  <EthiopianDatePicker
+                    label="ቀን (በኢትዮጵያ ቀን መቁጠሪያ)"
+                    value={parseLocalYMD(holidayDateYMD).toISOString()}
+                    onChange={(iso) => setHolidayDateYMD(formatLocalYMD(new Date(iso)))}
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Gregorian: <span className="font-semibold text-gray-700">{holidayDateYMD}</span>
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    ቀን (Gregorian Date)
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayDateYMD}
+                    onChange={(e) => e.target.value && setHolidayDateYMD(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  />
+                  <p className="text-[11px] text-gray-500">
+                    Ethiopian: <span className="font-semibold text-gray-700">{formatEC(parseLocalYMD(holidayDateYMD))}</span>
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={holidaySaving}
+                className="w-full py-3 bg-primary hover:bg-primary/90 text-white font-bold rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{holidaySaving ? 'በመመዝገብ ላይ...' : 'በዓሉን መዝግብ (Save Holiday)'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-2">
+              <span className="font-bold text-sm text-gray-800">
+                በአስተዳዳሪ የተመዘገቡ በዓላት ({holidays.length})
+              </span>
+              <span className="text-[11px] text-gray-400">EC & GC</span>
+            </div>
+
+            {holidays.length === 0 ? (
+              <div className="p-6 text-center text-xs text-gray-400">
+                እስካሁን ተጨማሪ በዓል አልተመዘገበም። (ቅዳሜ/እሁድ እና ቋሚ ብሔራዊ በዓላት በራስ-ሰር ተካተዋል)
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {holidays.map((h) => {
+                  const dateObj = parseLocalYMD(h.holiday_date);
+                  return (
+                    <div key={h.id || h.holiday_date} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-gray-900 break-words">{h.name}</span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                            {h.calendar_type === 'gregorian' ? 'GC' : 'EC'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-x-2">
+                          <span className="font-semibold text-primary">{formatEC(dateObj)} (EC)</span>
+                          <span>•</span>
+                          <span>{h.holiday_date.slice(0, 10)} (GC)</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHoliday(h.id)}
+                        title="አጥፋ"
+                        className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { User, PatientData, AppointmentRecord, ReminderRecord, ClinicianPatientSummary, AdminStats } from './types';
+import { User, PatientData, AppointmentRecord, ReminderRecord, ClinicianPatientSummary, AdminStats, CustomHoliday } from './types';
 
 function getApiBase(): string {
   if (typeof window !== 'undefined') {
@@ -89,7 +89,10 @@ export const api = {
     return request<{ profile: any; appointments: AppointmentRecord[]; reminders: ReminderRecord[] }>('/patients/me');
   },
 
-  async syncMyPatientProfile(payload: Partial<PatientData>) {
+  async syncMyPatientProfile(payload: Partial<PatientData> & {
+    ga_known_date?: string;
+    quiz_progress?: any;
+  }) {
     return request<{ message: string; profile: any }>('/patients/me', {
       method: 'PUT',
       body: JSON.stringify(payload)
@@ -196,6 +199,28 @@ export const api = {
     return request<{ message: string; clinician: any }>('/admin/clinicians', {
       method: 'POST',
       body: JSON.stringify(payload)
+    });
+  },
+
+  // --- HOLIDAYS ---
+  async getHolidays() {
+    return request<{ holidays: CustomHoliday[] }>('/holidays');
+  },
+
+  async createHoliday(payload: {
+    name: string;
+    holiday_date: string;
+    calendar_type: 'ethiopian' | 'gregorian';
+  }) {
+    return request<{ message: string; holiday: CustomHoliday }>('/admin/holidays', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteHoliday(id: number) {
+    return request<{ message: string }>(`/admin/holidays/${id}`, {
+      method: 'DELETE'
     });
   }
 };

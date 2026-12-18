@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { format, addDays, differenceInDays, startOfDay } from 'date-fns';
 import { cn } from '@/src/lib/utils';
-import { formatEC, getNextAvailableAppointment } from '@/src/lib/ethiopian-calendar';
+import { formatEC, getNextAvailableAppointment, setCustomHolidays } from '@/src/lib/ethiopian-calendar';
 import { PatientData, Appointment, User, ReminderRecord } from '@/src/types';
 import { ANC_SERVICES } from '@/src/constants';
 import { QUIZ_DATA, QuizSection, Question } from './quizData';
@@ -42,7 +42,7 @@ import { EthiopianDatePicker } from '@/src/components/EthiopianDatePicker';
 import { AuthModal } from '@/src/components/AuthModal';
 import { ClinicianDashboard } from '@/src/components/ClinicianDashboard';
 import { AdminDashboard } from '@/src/components/AdminDashboard';
-import { api } from '@/src/api';
+import { api, getAuthToken } from '@/src/api';
 
 // ─── Notification Config Type ────────────────────────────────────────────────
 interface NotificationConfig {
@@ -56,11 +56,26 @@ interface ScheduledNotification {
   week: number;
   description: string;
   appointmentDate: Date;
+  rawDate: Date;
   notifyDate: Date;
   notifyTimeStr: string;
+  notifKey: string;
+  kind: 'milestone' | 'appointment';
+  isShifted: boolean;
   isPast: boolean;
+  isSent: boolean;
   isNext: boolean;
 }
+
+const buildNotificationKey = (
+  week: number,
+  targetDate: Date,
+  config: NotificationConfig,
+  kind: 'milestone' | 'appointment'
+): string => {
+  const notifHour = to24Hour(config.hour, config.period);
+  return `notified_${week}_${kind}_${format(targetDate, 'yyyy-MM-dd')}_${notifHour}_${config.minute}`;
+};
 
 const getCurrentPhoneNotificationConfig = (): NotificationConfig => {
   const now = new Date();
@@ -81,33 +96,36 @@ const to24Hour = (hour: number, period: 'AM' | 'PM'): number => {
   return hour;
 };
 
-const formatTimeUntil = (targetDate: Date): string => {
-  const now = new Date();
+const formatTimeUntil = (targetDate: Date, now: Date = new Date()): string => {
   const diffMs = targetDate.getTime() - now.getTime();
   if (diffMs <= 0) return 'አሁን';
   const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
   const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((diffMs % (1000 * 60)) / 1000);
   if (days > 0) return `${days} ቀን ${hours} ሰዓት`;
   if (hours > 0) return `${hours} ሰዓት ${minutes} ደቂቃ`;
-  return `${minutes} ደቂቃ`;
+  if (minutes > 0) return `${minutes} ደቂቃ ${seconds} ሰከንድ`;
+  return `${seconds} ሰከንድ`;
 };
 
 const getScheduledNotifications = (
   patient: PatientData,
-  config: NotificationConfig
+  config: NotificationConfig,
+  now: Date = new Date()
 ): ScheduledNotification[] => {
   const start = getEffectiveStartDate(patient);
   const weeks = [12, 20, 26, 30, 34, 36, 38, 40, 41, 42];
-  const now = new Date();
-  
-  const notifications: ScheduledNotification[] = weeks.map(w => {
-    const targetDate = addDays(start, w * 7);
-    const notifyDate = new Date(targetDate);
-    notifyDate.setDate(notifyDate.getDate() - 1);
-    const notifHour = to24Hour(config.hour, config.period);
-    notifyDate.setHours(notifHour, config.minute, 0, 0);
-    
+  const notifHour = to24Hour(config.hour, config.period);
+  const notifyTimeStr = `${config.hour}:${String(config.minute).padStart(2, '0')} ${config.period}`;
+
+  const notifications: ScheduledNotification[] = [];
+
+  for (const w of weeks) {
+    const rawDate = addDays(start, w * 7);
+    const appointmentDate = getNextAvailableAppointment(rawDate);
+    const isShifted = format(rawDate, 'yyyy-MM-dd') !== format(appointmentDate, 'yyyy-MM-dd');
+
     const description = w === 12 ? "ከ12 ሳምንት ወይም ከ3 ወር በፊት" : 
                        w === 20 ? "20 ሳምንት ወይም 5 ወር ላይ" :
                        w === 26 ? "26 ሳምንት ወይም 6 ወር ከ2 ሳምንት ላይ" :
@@ -119,23 +137,103 @@ const getScheduledNotifications = (
                        w === 41 ? "41 ሳምንት ላይ" :
                        w === 42 ? "42 ሳምንት ላይ" :
                        `${w} ሳምንት ክትትል`;
-    
-    return {
+
+    // 1. If shifted due to weekend or holiday, notify 1 day before the original milestone date (e.g. Friday for Saturday)
+    if (isShifted) {
+      const milestoneNotifyDate = addDays(rawDate, -1);
+      milestoneNotifyDate.setHours(notifHour, config.minute, 0, 0);
+      const milestoneKey = buildNotificationKey(w, rawDate, config, 'milestone');
+      const milestoneSent = typeof window !== 'undefined' && localStorage.getItem(milestoneKey) === 'true';
+
+      notifications.push({
+        week: w,
+        description,
+        appointmentDate,
+        rawDate,
+        notifyDate: milestoneNotifyDate,
+        notifyTimeStr,
+        notifKey: milestoneKey,
+        kind: 'milestone',
+        isShifted: true,
+        isPast: milestoneNotifyDate.getTime() <= now.getTime(),
+        isSent: milestoneSent,
+        isNext: false
+      });
+    }
+
+    // 2. Always notify 1 day before the actual clinic appointment date (e.g. Sunday for Monday)
+    const apptNotifyDate = addDays(appointmentDate, -1);
+    apptNotifyDate.setHours(notifHour, config.minute, 0, 0);
+    const apptKey = buildNotificationKey(w, appointmentDate, config, 'appointment');
+    const apptSent = typeof window !== 'undefined' && localStorage.getItem(apptKey) === 'true';
+
+    notifications.push({
       week: w,
       description,
-      appointmentDate: getNextAvailableAppointment(targetDate),
-      notifyDate,
-      notifyTimeStr: `${config.hour}:${String(config.minute).padStart(2, '0')} ${config.period}`,
-      isPast: notifyDate < now,
+      appointmentDate,
+      rawDate,
+      notifyDate: apptNotifyDate,
+      notifyTimeStr,
+      notifKey: apptKey,
+      kind: 'appointment',
+      isShifted,
+      isPast: apptNotifyDate.getTime() <= now.getTime(),
+      isSent: apptSent,
       isNext: false
-    };
-  });
+    });
+  }
 
-  const futureNotifications = notifications.filter(n => !n.isPast);
+  const futureNotifications = notifications
+    .filter(n => !n.isPast && !n.isSent)
+    .sort((a, b) => a.notifyDate.getTime() - b.notifyDate.getTime());
   if (futureNotifications.length > 0) {
     futureNotifications[0].isNext = true;
   }
   return notifications;
+};
+
+const mapProfileToPatient = (user: User, profile: any, prev?: PatientData | null): PatientData | null => {
+  const hasServerPregnancyData = Boolean(
+    profile && (
+      profile.lnmp ||
+      profile.ga_known_date ||
+      (profile.ga_weeks !== null && profile.ga_weeks !== undefined)
+    )
+  );
+  if (!hasServerPregnancyData && !prev) return null;
+
+  const method: 'lnmp' | 'ga' = profile?.calculation_method || prev?.calculationMethod || 'lnmp';
+  const hasServerGa = Boolean(
+    profile && (
+      profile.ga_known_date ||
+      (profile.ga_weeks !== null && profile.ga_weeks !== undefined)
+    )
+  );
+
+  const serverQuiz = profile?.quiz_progress && Object.keys(profile.quiz_progress).length > 0
+    ? profile.quiz_progress
+    : undefined;
+
+  return {
+    id: user.id,
+    name: user.name || prev?.name || '',
+    phone: user.phone || prev?.phone,
+    age: user.age || prev?.age || '',
+    id_number: user.id_number || prev?.id_number || '',
+    lnmp: profile?.lnmp || prev?.lnmp,
+    calculationMethod: method,
+    gaAtDate: hasServerGa
+      ? {
+          weeks: Number(profile.ga_weeks ?? 0),
+          days: Number(profile.ga_days ?? 0),
+          date: profile.ga_known_date || prev?.gaAtDate?.date || new Date().toISOString()
+        }
+      : prev?.gaAtDate,
+    blood_type: profile?.blood_type || prev?.blood_type,
+    rh_factor: profile?.rh_factor || prev?.rh_factor,
+    risk_notes: profile?.risk_notes || prev?.risk_notes,
+    quizProgress: serverQuiz || prev?.quizProgress
+  };
 };
 
 const getEffectiveStartDate = (p: PatientData | null) => {
@@ -184,6 +282,7 @@ const getANCSchedule = (p: PatientData | null): Appointment[] => {
                   w === 41 ? "41 ሳምንት ላይ" :
                   w === 42 ? "42 ሳምንት ላይ" :
                   `${w} ሳምንት ክትትል`,
+      rawDate: targetDate,
       date: getNextAvailableAppointment(targetDate),
     };
   });
@@ -237,6 +336,7 @@ export default function App() {
     return saved ? JSON.parse(saved) : null;
   });
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [holidaysVersion, setHolidaysVersion] = useState(0);
   const [notifConfig, setNotifConfig] = useState<NotificationConfig>(() => {
     const saved = localStorage.getItem('anc_notification_config');
     return saved ? JSON.parse(saved) : getCurrentPhoneNotificationConfig();
@@ -297,6 +397,21 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
 
+  // Load custom holidays from server and listen for admin updates
+  useEffect(() => {
+    api.getHolidays()
+      .then(res => {
+        if (Array.isArray(res.holidays)) {
+          setCustomHolidays(res.holidays);
+        }
+      })
+      .catch(() => {});
+
+    const onHolidaysUpdated = () => setHolidaysVersion(v => v + 1);
+    window.addEventListener('enat-holidays-updated', onHolidaysUpdated);
+    return () => window.removeEventListener('enat-holidays-updated', onHolidaysUpdated);
+  }, []);
+
   // Restore session from token on mount
   useEffect(() => {
     api.getMe()
@@ -307,19 +422,8 @@ export default function App() {
             setActiveTab('clinician-portal');
           } else if (res.user.role === 'admin') {
             setActiveTab('admin-portal');
-          } else if (res.profile) {
-            setPatient(prev => ({
-              name: res.user.name,
-              phone: res.user.phone,
-              age: res.user.age || prev?.age || '',
-              id_number: res.user.id_number || prev?.id_number || '',
-              lnmp: res.profile.lnmp || prev?.lnmp,
-              calculationMethod: res.profile.calculation_method || prev?.calculationMethod || 'lnmp',
-              blood_type: res.profile.blood_type || prev?.blood_type,
-              rh_factor: res.profile.rh_factor || prev?.rh_factor,
-              risk_notes: res.profile.risk_notes || prev?.risk_notes,
-              quizProgress: res.profile.quiz_progress || prev?.quizProgress
-            }));
+          } else {
+            setPatient(prev => mapProfileToPatient(res.user, res.profile, prev));
           }
         }
       })
@@ -331,6 +435,8 @@ export default function App() {
   const handleLogout = () => {
     api.logout();
     setCurrentUser(null);
+    setPatient(null);
+    localStorage.removeItem('anc_patient');
     setActiveTab('registration');
   };
 
@@ -385,11 +491,13 @@ export default function App() {
         week: apt.week,
         description: apt.description,
         dateStr: format(apt.date, 'yyyy-MM-dd'),
-        displayDate: formatEC(apt.date)
+        displayDate: formatEC(apt.date),
+        rawDateStr: apt.rawDate ? format(apt.rawDate, 'yyyy-MM-dd') : format(apt.date, 'yyyy-MM-dd'),
+        rawDisplayDate: apt.rawDate ? formatEC(apt.rawDate) : formatEC(apt.date)
       }));
       sendToSW('STORE_ANC_DATA', { appointments, notificationConfig: notifConfig });
     }
-  }, [patient, notifConfig]);
+  }, [patient, notifConfig, holidaysVersion]);
 
   useEffect(() => {
     syncDataWithSW();
@@ -419,87 +527,132 @@ export default function App() {
   const upcomingAppointment = getUpcomingAppointment();
 
   // ─── Notification scheduler ─────────────────────────────────────────────────
-  // SW cannot schedule future tasks, so we use setTimeout from the main thread
-  // and delegate showNotification() to the SW for OS-level sound + banner.
   useEffect(() => {
-    if (!patient || permissionStatus !== 'granted' || !notifConfig.enabled) return;
+    if (!patient || !notifConfig.enabled) return;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let isFiring = false;
 
-    const fireViaServiceWorker = async (tag: string) => {
+    const showAppointmentNotification = async (item: ScheduledNotification) => {
+      if (isFiring || localStorage.getItem(item.notifKey) === 'true') return;
+      if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+        return;
+      }
+
+      isFiring = true;
+      const title = 'የቀጠሮ ማስታወሻ – Enat Agar';
+      const body = item.kind === 'milestone'
+        ? `ነገ (${formatEC(item.rawDate)}) የ${item.week}ኛው ሳምንት ቀጠሮ ነበር፤ በእረፍት/በዓል ምክንያት ወደ ${formatEC(item.appointmentDate)} ተዛውሯል።`
+        : `ነገ የእርግዝና ክትትል ቀጠሮ አለሽ (${item.description})፡፡`;
+
+      const baseOptions: NotificationOptions = {
+        body,
+        icon: './icon.svg',
+        badge: './icon.svg',
+        tag: item.notifKey,
+        // @ts-ignore
+        vibrate: [300, 100, 300, 100, 500, 200, 500],
+        data: {
+          week: item.week,
+          date: format(item.appointmentDate, 'yyyy-MM-dd'),
+          kind: item.kind
+        }
+      };
+
+      let delivered = false;
       try {
-        if (localStorage.getItem(tag)) return;
-        const registration = await navigator.serviceWorker.ready;
-        if (!registration) return;
+        if ('serviceWorker' in navigator) {
+          const registration = await Promise.race<ServiceWorkerRegistration | null>([
+            navigator.serviceWorker.ready,
+            new Promise((resolve) => setTimeout(() => resolve(null), 1500))
+          ]);
 
-      // ← Call directly on registration, NOT via postMessage
-      // postMessage → SW message event → showNotification is silenced on Android
-        await registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
-          body: 'ነገ የእርግዝና ክትትል ቀጠሮ አለሽ፡፡',
-          icon: './icon.svg',
-          badge: './icon.svg',
-          tag,
-          requireInteraction: true,
-          silent: false,
-          // @ts-ignore
-          vibrate: [300, 100, 300, 100, 500, 200, 500],
-          actions: [
-            { action: 'open',    title: 'መተግበሪያውን ክፈት' },
-            { action: 'dismiss', title: 'አሰናብት' },
-          ],
-          });
+          if (registration && typeof registration.showNotification === 'function') {
+            try {
+              await registration.showNotification(title, {
+                ...baseOptions,
+                requireInteraction: true,
+                // @ts-ignore
+                actions: [
+                  { action: 'open', title: 'መተግበሪያውን ክፈት' },
+                  { action: 'dismiss', title: 'አሰናብት' }
+                ]
+              });
+              delivered = true;
+            } catch {
+              await registration.showNotification(title, baseOptions);
+              delivered = true;
+            }
+          }
+        }
 
-    localStorage.setItem(tag, 'true');
-  } catch (err) {
-    console.warn('[Notif] failed:', err);
-  }
-  };
-    
+        if (!delivered) {
+          new Notification(title, { body, icon: './icon.svg', tag: item.notifKey });
+          delivered = true;
+        }
 
-    const scheduleForToday = () => {
-      if (timer) clearTimeout(timer);
-
-      const schedule = getANCSchedule(patient);
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const tomorrowStr = format(tomorrow, 'yyyy-MM-dd');
-
-      const apt = schedule.find(a => format(a.date, 'yyyy-MM-dd') === tomorrowStr);
-      if (!apt) return;
-
-      const notifKey = `notified_${apt.week}_${tomorrowStr}`;
-      if (localStorage.getItem(notifKey)) return;
-
-      const notifHour = to24Hour(notifConfig.hour, notifConfig.period);
-      const target = new Date();
-      target.setHours(notifHour, notifConfig.minute, 0, 0);
-
-      const msUntil = target.getTime() - Date.now();
-
-      if (msUntil <= 0) {
-        // Time already passed today — fire immediately (covers app-reopen case)
-        fireViaServiceWorker(notifKey);
-      } else {
-        timer = setTimeout(() => fireViaServiceWorker(notifKey), msUntil);
+        if (delivered) {
+          localStorage.setItem(item.notifKey, 'true');
+          window.dispatchEvent(new CustomEvent('enat-notif-sent', { detail: { notifKey: item.notifKey } }));
+        }
+      } catch (err) {
+        console.warn('[Notif] failed:', err);
+      } finally {
+        isFiring = false;
       }
     };
 
-    try {
+    const scheduleForToday = async () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+
+      if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+        return;
+      }
+
+      const now = new Date();
+      const todayStr = format(now, 'yyyy-MM-dd');
+      const allNotifications = getScheduledNotifications(patient, notifConfig, now);
+
+      // Find notifications scheduled for today (includes both original milestone eve & shifted clinic appointment eve)
+      const todaysNotifications = allNotifications.filter(
+        n => format(n.notifyDate, 'yyyy-MM-dd') === todayStr && !n.isSent
+      );
+      if (todaysNotifications.length === 0) return;
+
+      for (const item of todaysNotifications) {
+        const msUntil = item.notifyDate.getTime() - Date.now();
+        if (msUntil <= 0) {
+          await showAppointmentNotification(item);
+        } else {
+          timer = setTimeout(() => {
+            scheduleForToday();
+          }, msUntil);
+          break;
+        }
+      }
+    };
+
     scheduleForToday();
-    } catch (err) {
-    console.warn('[Notif] scheduleForToday error:', err);
-    }
+
+    // Heartbeat fallback in case mobile browsers throttle long setTimeout timers
+    const heartbeat = setInterval(scheduleForToday, 10000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') scheduleForToday();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', scheduleForToday);
 
     return () => {
       if (timer) clearTimeout(timer);
+      clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', scheduleForToday);
     };
-  }, [patient, notifConfig, permissionStatus]);
+  }, [patient, notifConfig, permissionStatus, holidaysVersion]);
 
   const tabs = [
     ...(currentUser?.role === 'clinician' ? [{ id: 'clinician-portal', label: 'ባለሙያ ፖርታል', icon: Stethoscope }] : []),
@@ -628,11 +781,41 @@ export default function App() {
       <AuthModal
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
-        onAuthSuccess={(u) => {
+        onAuthSuccess={async (u) => {
           setCurrentUser(u);
-          if (u.role === 'clinician') setActiveTab('clinician-portal');
-          else if (u.role === 'admin') setActiveTab('admin-portal');
-          else setActiveTab('tracker');
+          if (u.role === 'clinician') {
+            setActiveTab('clinician-portal');
+          } else if (u.role === 'admin') {
+            setActiveTab('admin-portal');
+          } else {
+            try {
+              const res = await api.getMyPatientProfile();
+              const hydrated = mapProfileToPatient(u, res.profile, patient);
+              if (hydrated) {
+                setPatient(hydrated);
+                // If local guest data existed before login and server had none, sync it up now
+                const serverHasGa = Boolean(res.profile?.lnmp || res.profile?.ga_known_date || res.profile?.ga_weeks != null);
+                if (!serverHasGa && patient) {
+                  const effectiveLnmp = patient.calculationMethod === 'ga'
+                    ? getEffectiveStartDate(patient).toISOString()
+                    : patient.lnmp;
+                  api.syncMyPatientProfile({
+                    lnmp: effectiveLnmp,
+                    ga_weeks: patient.gaAtDate?.weeks,
+                    ga_days: patient.gaAtDate?.days,
+                    ga_known_date: patient.gaAtDate?.date,
+                    calculation_method: patient.calculationMethod,
+                    quiz_progress: patient.quizProgress
+                  }).catch(() => {});
+                }
+                setActiveTab('tracker');
+              } else {
+                setActiveTab('registration');
+              }
+            } catch {
+              setActiveTab(patient ? 'tracker' : 'registration');
+            }
+          }
         }}
       />
 
@@ -819,6 +1002,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
 }) {
   const [expandedWeek, setExpandedWeek] = useState<number | null>(null);
   const [clinicianReminders, setClinicianReminders] = useState<ReminderRecord[]>([]);
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     api.getMyReminders()
@@ -826,15 +1010,28 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const tick = setInterval(() => setNow(new Date()), 1000);
+    const onNotifSent = () => setNow(new Date());
+    window.addEventListener('enat-notif-sent', onNotifSent);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener('enat-notif-sent', onNotifSent);
+    };
+  }, []);
+
   if (!patient) return <div className="text-center py-20 text-text-muted text-sm font-medium">እባክዎን መጀመሪያ ይመዝገቡ</div>;
 
   const schedule = getANCSchedule(patient);
-  const scheduledNotifications = getScheduledNotifications(patient, notifConfig);
-  const today = new Date();
+  const scheduledNotifications = getScheduledNotifications(patient, notifConfig, now);
+  const today = startOfDay(now);
 
-  // Build a lookup of notification info by week for merging
-  const notifByWeek: Record<number, ScheduledNotification> = {};
-  scheduledNotifications.forEach(n => { notifByWeek[n.week] = n; });
+  // Build a lookup of notification info by week (supports dual notifications when shifted)
+  const notifsByWeek: Record<number, ScheduledNotification[]> = {};
+  scheduledNotifications.forEach(n => {
+    if (!notifsByWeek[n.week]) notifsByWeek[n.week] = [];
+    notifsByWeek[n.week].push(n);
+  });
 
   // Next notification card
   const nextNotif = scheduledNotifications.find(n => n.isNext);
@@ -887,7 +1084,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
             </p>
           </div>
           <div className="text-right shrink-0">
-            <p className="font-black text-primary text-sm">{formatTimeUntil(nextNotif.notifyDate)}</p>
+            <p className="font-black text-primary text-sm">{formatTimeUntil(nextNotif.notifyDate, now)}</p>
             <p className="text-[9px] text-text-muted">ይቀራል</p>
           </div>
         </div>
@@ -896,10 +1093,11 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
       {/* Appointment list with rich notification info */}
       <div className="space-y-3">
         {schedule.map((apt: Appointment, idx: number) => {
-          const isPast = apt.date < today;
+          const isPast = startOfDay(apt.date) < today;
           const isExpanded = expandedWeek === apt.week;
           const services = ANC_SERVICES[apt.week];
-          const notif = notifByWeek[apt.week];
+          const weekNotifs = notifsByWeek[apt.week] || [];
+          const hasNextNotif = weekNotifs.some(n => n.isNext);
 
           return (
             <div key={idx} className="space-y-2">
@@ -908,14 +1106,14 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                 className={cn(
                   "w-full text-left p-4 rounded-xl border flex items-center justify-between transition-all",
                   isPast ? "bg-gray-50 border-border opacity-60" : "bg-white border-border shadow-sm",
-                  notif?.isNext && "border-primary ring-1 ring-primary/20",
+                  hasNextNotif && "border-primary ring-1 ring-primary/20",
                   isExpanded && "border-primary ring-1 ring-primary/20"
                 )}
               >
                 <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
                   <div className={cn(
                     "w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm shrink-0",
-                    notif?.isNext ? "bg-primary text-white" :
+                    hasNextNotif ? "bg-primary text-white" :
                     isPast ? "bg-gray-200 text-text-muted" : "bg-primary-light text-primary"
                   )}>
                     {apt.week}
@@ -923,7 +1121,7 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 min-w-0">
                       <p className="font-bold text-sm text-text-dark leading-tight truncate">{apt.description}</p>
-                      {notif?.isNext && (
+                      {hasNextNotif && (
                         <span className="px-1.5 py-0.5 bg-primary text-white text-[8px] font-black rounded-full uppercase shrink-0">
                           ቀጣይ
                         </span>
@@ -934,21 +1132,36 @@ function RemindersView({ patient, getANCSchedule, notifConfig }: {
                       <span className="text-[8px] text-text-muted">•</span>
                       <p className="text-[10px] text-text-muted font-medium">{format(apt.date, 'MMM dd, yyyy')} (GC)</p>
                     </div>
-                    {/* Rich notification timing line */}
-                    {notif && !notif.isPast && (
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <Bell className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                        <p className="text-[9px] text-amber-600 font-bold">
-                          ማስታወሻ፡ {format(notif.notifyDate, 'MMM d')} በ{notif.notifyTimeStr}
-                          {notif.isNext && (
-                            <span className="text-primary ml-1">· {formatTimeUntil(notif.notifyDate)} ይቀራል</span>
-                          )}
-                        </p>
-                      </div>
-                    )}
-                    {notif?.isPast && (
-                      <p className="text-[9px] text-text-muted mt-0.5">ማስታወሻ አልፏል</p>
-                    )}
+                    {/* Rich notification timing lines (1 or 2 if shifted due to weekend/holiday) */}
+                    <div className="space-y-0.5 mt-1">
+                      {weekNotifs.map((notif) => (
+                        notif.isSent ? (
+                          <div key={notif.notifKey} className="flex items-center gap-1.5">
+                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                            <p className="text-[9px] text-emerald-700 font-bold">
+                              {notif.kind === 'milestone' ? '1ኛ ማስታወሻ ተልኳል' : 'ማስታወሻ ተልኳል'} ({format(notif.notifyDate, 'MMM d')} በ{notif.notifyTimeStr})
+                            </p>
+                          </div>
+                        ) : !notif.isPast ? (
+                          <div key={notif.notifKey} className="flex items-center gap-1.5">
+                            <Bell className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                            <p className="text-[9px] text-amber-600 font-bold">
+                              {notif.kind === 'milestone' ? '1ኛ ማስታወሻ (ዋናው ቀን ዋዜማ)፡ ' : notif.isShifted ? '2ኛ ማስታወሻ (የቀጠሮ ዋዜማ)፡ ' : 'ማስታወሻ፡ '}
+                              {format(notif.notifyDate, 'MMM d')} በ{notif.notifyTimeStr}
+                              {notif.isNext && (
+                                <span className="text-primary ml-1">· {formatTimeUntil(notif.notifyDate, now)} ይቀራል</span>
+                              )}
+                            </p>
+                          </div>
+                        ) : (
+                          <p key={notif.notifKey} className="text-[9px] text-text-muted">
+                            {isPast
+                              ? 'ቀጠሮው አልፏል'
+                              : `${notif.kind === 'milestone' ? '1ኛ ማስታወሻ' : 'ማስታወሻ'} (${format(notif.notifyDate, 'MMM d')}) ሰዓቱ አልፏል`}
+                          </p>
+                        )
+                      ))}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-col items-center shrink-0 ml-2">
@@ -1047,6 +1260,42 @@ function RegistrationView({
   const [tempMinute, setTempMinute] = useState(initialPhoneTime.minute);
   const [tempPeriod, setTempPeriod] = useState<'AM' | 'PM'>(initialPhoneTime.period);
 
+  // Keep registration inputs synced when patient/user loads or logs out
+  const hadPatientRef = useRef(Boolean(patient));
+  useEffect(() => {
+    if (patient) {
+      hadPatientRef.current = true;
+      setFormData(prev => ({
+        ...prev,
+        ...patient,
+        gaAtDate: {
+          weeks: patient.gaAtDate?.weeks ?? prev.gaAtDate?.weeks ?? 0,
+          days: patient.gaAtDate?.days ?? prev.gaAtDate?.days ?? 0,
+          date: patient.gaAtDate?.date || prev.gaAtDate?.date || new Date().toISOString()
+        }
+      }));
+      if (patient.phone) setPhone(patient.phone);
+      if (patient.id_number) setIdNumber(patient.id_number);
+    } else if (hadPatientRef.current) {
+      hadPatientRef.current = false;
+      setFormData({
+        name: '',
+        age: '',
+        lnmp: new Date().toISOString(),
+        calculationMethod: 'lnmp',
+        gaAtDate: { weeks: 0, days: 0, date: new Date().toISOString() }
+      });
+      setPhone(currentUser?.phone || '');
+      setIdNumber(currentUser?.id_number || '');
+      setPassword('');
+    }
+  }, [patient, currentUser]);
+
+  useEffect(() => {
+    if (currentUser?.phone && !phone) setPhone(currentUser.phone);
+    if (currentUser?.id_number && !idNumber) setIdNumber(currentUser.id_number);
+  }, [currentUser]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -1060,23 +1309,42 @@ function RegistrationView({
 
     onNotifConfigChange({ hour: tempHour, minute: tempMinute, period: tempPeriod, enabled: true });
 
+    const effectiveLnmp = formData.calculationMethod === 'ga'
+      ? getEffectiveStartDate(formData).toISOString()
+      : formData.lnmp;
+
     const updatedData: PatientData = {
       ...formData,
+      lnmp: effectiveLnmp,
       phone: phone.trim() || formData.phone,
       id_number: idNumber.trim() || formData.id_number
     };
 
     setPatient(updatedData);
 
-    // Save and sync to PostgreSQL database
+    // Save and sync to PostgreSQL database (including ga_known_date & name/age/id_number)
     try {
+      const syncPayload = {
+        name: updatedData.name,
+        age: updatedData.age,
+        id_number: updatedData.id_number,
+        lnmp: effectiveLnmp,
+        ga_weeks: updatedData.gaAtDate?.weeks,
+        ga_days: updatedData.gaAtDate?.days,
+        ga_known_date: updatedData.gaAtDate?.date,
+        calculation_method: updatedData.calculationMethod
+      };
+
       if (currentUser) {
-        await api.syncMyPatientProfile({
-          lnmp: updatedData.lnmp,
-          ga_weeks: updatedData.gaAtDate?.weeks,
-          ga_days: updatedData.gaAtDate?.days,
-          calculation_method: updatedData.calculationMethod
-        });
+        const syncRes = await api.syncMyPatientProfile(syncPayload);
+        if (setCurrentUser && syncRes.profile) {
+          setCurrentUser({
+            ...currentUser,
+            name: syncRes.profile.name || updatedData.name,
+            age: syncRes.profile.age || updatedData.age,
+            id_number: syncRes.profile.id_number || updatedData.id_number
+          });
+        }
       } else if (phone && password) {
         const authRes = await api.register({
           phone: phone.trim(),
@@ -1087,12 +1355,7 @@ function RegistrationView({
           role: 'patient'
         });
         if (setCurrentUser) setCurrentUser(authRes.user);
-        await api.syncMyPatientProfile({
-          lnmp: updatedData.lnmp,
-          ga_weeks: updatedData.gaAtDate?.weeks,
-          ga_days: updatedData.gaAtDate?.days,
-          calculation_method: updatedData.calculationMethod
-        });
+        await api.syncMyPatientProfile(syncPayload);
       }
     } catch (err: any) {
       console.warn('Backend sync note:', err.message);
@@ -1655,10 +1918,14 @@ function QuizView({ patient, setPatient, calculateGA }: { patient: PatientData |
             answeredCount: currentQuestionIdx + 1
           }
         };
+        const updatedQuizProgress = { ...progress, sectionResults: newResults };
         setPatient({
           ...patient,
-          quizProgress: { ...progress, sectionResults: newResults }
+          quizProgress: updatedQuizProgress
         });
+        if (getAuthToken()) {
+          api.syncMyPatientProfile({ quiz_progress: updatedQuizProgress }).catch(() => {});
+        }
       }
     }
   };
@@ -1693,10 +1960,14 @@ function QuizView({ patient, setPatient, calculateGA }: { patient: PatientData |
 
         const newTotalScore = Object.values(newSectionResults).reduce((sum, res) => sum + (res.isCompleted ? res.score : 0), 0);
         
+        const updatedQuizProgress = { totalScore: newTotalScore, sectionResults: newSectionResults };
         setPatient({
           ...patient,
-          quizProgress: { totalScore: newTotalScore, sectionResults: newSectionResults }
+          quizProgress: updatedQuizProgress
         });
+        if (getAuthToken()) {
+          api.syncMyPatientProfile({ quiz_progress: updatedQuizProgress }).catch(() => {});
+        }
       }
       setSelectedSection(null);
       setIsRevisionMode(false);

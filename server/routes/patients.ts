@@ -27,7 +27,11 @@ router.get('/me', authenticateToken, requireRole('patient'), async (req: AuthReq
 router.put('/me', authenticateToken, requireRole('patient'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.id;
-    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, quiz_progress } = req.body;
+    const { name, age, id_number, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, quiz_progress } = req.body;
+
+    if (name !== undefined || age !== undefined || id_number !== undefined) {
+      await dataService.updateUserBasicInfo(userId, { name, age, id_number });
+    }
 
     const updatedProfile = await dataService.upsertPatientProfile(userId, {
       lnmp,
@@ -41,9 +45,11 @@ router.put('/me', authenticateToken, requireRole('patient'), async (req: AuthReq
       quiz_progress
     });
 
+    const fullProfile = await dataService.getPatientProfile(userId);
+
     res.json({
       message: 'Patient profile synced successfully',
-      profile: updatedProfile
+      profile: fullProfile || updatedProfile
     });
   } catch (err: any) {
     console.error('Update patient profile error:', err);

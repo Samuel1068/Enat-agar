@@ -1,4 +1,4 @@
-const CACHE_NAME = 'enat-agar-offline-v1';
+const CACHE_NAME = 'enat-agar-offline-v3';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -133,32 +133,64 @@ async function checkAndNotify(force = false) {
 
     const tomorrowStr = getTomorrowStr();
 
-    for (const apt of appointments) {
-      if (apt.dateStr !== tomorrowStr) continue;
-
-      const notifKey = `notified_${apt.week}_${apt.dateStr}`;
+    const triggerNotice = async (notifKey, notifTitle, notifBody, apt, kind) => {
       const alreadySent = await dbGet(notifKey);
-      if (alreadySent) continue;
+      if (alreadySent) return;
 
-      await self.registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
-        body: `ነገ የእርግዝና ክትትል ቀጠሮ አለሽ (${apt.description})፡፡`,
+      const baseOptions = {
+        body: notifBody,
         icon: './icon.svg',
         badge: './icon.svg',
         tag: notifKey,
-        requireInteraction: true,
         vibrate: [300, 100, 300, 100, 500, 200, 500],
         data: {
           week: apt.week,
           date: apt.dateStr,
+          kind,
           description: apt.description
-        },
-        actions: [
-          { action: 'open', title: 'መተግበሪያውን ክፈት' },
-          { action: 'dismiss', title: 'አሰናብት' }
-        ]
-      });
+        }
+      };
+
+      try {
+        await self.registration.showNotification(notifTitle, {
+          ...baseOptions,
+          requireInteraction: true,
+          actions: [
+            { action: 'open', title: 'መተግበሪያውን ክፈት' },
+            { action: 'dismiss', title: 'አሰናብት' }
+          ]
+        });
+      } catch {
+        await self.registration.showNotification(notifTitle, baseOptions);
+      }
 
       await dbSet(notifKey, true);
+    };
+
+    for (const apt of appointments) {
+      // 1. Original milestone eve (when shifted due to weekend or holiday)
+      if (apt.rawDateStr && apt.rawDateStr !== apt.dateStr && apt.rawDateStr === tomorrowStr) {
+        const rawKey = `notified_${apt.week}_milestone_${apt.rawDateStr}_${notifHour}_${notifMinute}`;
+        await triggerNotice(
+          rawKey,
+          'የቀጠሮ ማስታወሻ – Enat Agar',
+          `ነገ (${apt.rawDisplayDate || ''}) የ${apt.week}ኛው ሳምንት ቀጠሮ ነበር፤ በእረፍት/በዓል ምክንያት ወደ ${apt.displayDate} ተዛውሯል።`,
+          apt,
+          'milestone'
+        );
+      }
+
+      // 2. Actual clinic appointment eve
+      if (apt.dateStr === tomorrowStr) {
+        const apptKey = `notified_${apt.week}_appointment_${apt.dateStr}_${notifHour}_${notifMinute}`;
+        await triggerNotice(
+          apptKey,
+          'የቀጠሮ ማስታወሻ – Enat Agar',
+          `ነገ የእርግዝና ክትትል ቀጠሮ አለሽ (${apt.description})፡፡`,
+          apt,
+          'appointment'
+        );
+      }
     }
   } catch (err) {
     console.error('[SW] checkAndNotify error:', err);

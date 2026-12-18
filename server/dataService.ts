@@ -82,6 +82,26 @@ export const dataService = {
     return { ...profile, name: user?.name, phone: user?.phone, age: user?.age, id_number: user?.id_number };
   },
 
+  async updateUserBasicInfo(userId: number, data: { name?: string; age?: string; id_number?: string }) {
+    if (isConnectedToPostgres) {
+      await pool.query(`
+        UPDATE users
+        SET name = COALESCE($2, name),
+            age = COALESCE($3, age),
+            id_number = COALESCE($4, id_number),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [userId, data.name || null, data.age || null, data.id_number || null]);
+      return;
+    }
+    const user = memoryStore.users.find(u => u.id === userId);
+    if (user) {
+      if (data.name !== undefined) user.name = data.name;
+      if (data.age !== undefined) user.age = data.age;
+      if (data.id_number !== undefined) user.id_number = data.id_number;
+    }
+  },
+
   async upsertPatientProfile(userId: number, profileData: {
     lnmp?: string;
     ga_weeks?: number;
@@ -97,7 +117,7 @@ export const dataService = {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
         INSERT INTO patient_profiles (user_id, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, quiz_progress, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::jsonb, '{"totalScore": 0, "sectionResults": {}}'::jsonb), CURRENT_TIMESTAMP)
         ON CONFLICT (user_id) DO UPDATE SET
           lnmp = COALESCE(EXCLUDED.lnmp, patient_profiles.lnmp),
           ga_weeks = COALESCE(EXCLUDED.ga_weeks, patient_profiles.ga_weeks),
@@ -108,7 +128,7 @@ export const dataService = {
           rh_factor = COALESCE(EXCLUDED.rh_factor, patient_profiles.rh_factor),
           risk_notes = COALESCE(EXCLUDED.risk_notes, patient_profiles.risk_notes),
           emergency_contact = COALESCE(EXCLUDED.emergency_contact, patient_profiles.emergency_contact),
-          quiz_progress = COALESCE(EXCLUDED.quiz_progress, patient_profiles.quiz_progress),
+          quiz_progress = COALESCE($11::jsonb, patient_profiles.quiz_progress),
           updated_at = CURRENT_TIMESTAMP
         RETURNING *
       `, [
@@ -117,12 +137,12 @@ export const dataService = {
         profileData.ga_weeks ?? null,
         profileData.ga_days ?? null,
         profileData.ga_known_date || null,
-        profileData.calculation_method || 'lnmp',
+        profileData.calculation_method || null,
         profileData.blood_type || null,
         profileData.rh_factor || null,
         profileData.risk_notes || null,
         profileData.emergency_contact || null,
-        profileData.quiz_progress ? JSON.stringify(profileData.quiz_progress) : '{}'
+        profileData.quiz_progress !== undefined ? JSON.stringify(profileData.quiz_progress) : null
       ]);
       return res.rows[0];
     }
@@ -138,7 +158,8 @@ export const dataService = {
       };
       memoryStore.patient_profiles.push(existing);
     }
-    Object.assign(existing, profileData, { updated_at: new Date() });
+    const cleanData = Object.fromEntries(Object.entries(profileData).filter(([, v]) => v !== undefined));
+    Object.assign(existing, cleanData, { updated_at: new Date() });
     return existing;
   },
 
@@ -474,5 +495,65 @@ export const dataService = {
       missedAppointments: memoryStore.appointments.filter(a => a.status === 'missed').length,
       scheduledAppointments: memoryStore.appointments.filter(a => a.status === 'scheduled').length
     };
+  },
+
+  // --- CUSTOM HOLIDAYS ---
+  async getHolidays() {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT id, name, holiday_date, calendar_type, created_at
+        FROM holidays
+        ORDER BY holiday_date ASC
+      `);
+      return res.rows;
+    }
+    return [...memoryStore.holidays].sort((a, b) => a.holiday_date.localeCompare(b.holiday_date));
+  },
+
+  async createHoliday(data: {
+    name: string;
+    holiday_date: string;
+    calendar_type?: 'ethiopian' | 'gregorian';
+    created_by?: number;
+  }) {
+    const cleanDate = data.holiday_date.trim().slice(0, 10);
+    const calType = data.calendar_type === 'gregorian' ? 'gregorian' : 'ethiopian';
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        INSERT INTO holidays (name, holiday_date, calendar_type, created_by)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (holiday_date) DO UPDATE SET
+          name = EXCLUDED.name,
+          calendar_type = EXCLUDED.calendar_type
+        RETURNING id, name, holiday_date, calendar_type, created_at
+      `, [data.name.trim(), cleanDate, calType, data.created_by || null]);
+      return res.rows[0];
+    }
+
+    const existing = memoryStore.holidays.find(h => h.holiday_date === cleanDate);
+    if (existing) {
+      existing.name = data.name.trim();
+      existing.calendar_type = calType;
+      return existing;
+    }
+    const newId = memoryStore.holidays.length > 0 ? Math.max(...memoryStore.holidays.map(h => h.id)) + 1 : 1;
+    const holiday = {
+      id: newId,
+      name: data.name.trim(),
+      holiday_date: cleanDate,
+      calendar_type: calType,
+      created_by: data.created_by || null,
+      created_at: new Date()
+    };
+    memoryStore.holidays.push(holiday);
+    return holiday;
+  },
+
+  async deleteHoliday(id: number) {
+    if (isConnectedToPostgres) {
+      await pool.query('DELETE FROM holidays WHERE id = $1', [id]);
+      return;
+    }
+    memoryStore.holidays = memoryStore.holidays.filter(h => h.id !== id);
   }
 };

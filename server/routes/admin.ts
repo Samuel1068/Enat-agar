@@ -87,4 +87,57 @@ router.post('/clinicians', async (req: AuthRequest, res: Response): Promise<void
   }
 });
 
+// GET /api/admin/holidays - List custom holidays
+router.get('/holidays', async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const holidays = await dataService.getHolidays();
+    res.json({ holidays });
+  } catch (err: any) {
+    console.error('Admin get holidays error:', err);
+    res.status(500).json({ error: 'Failed to retrieve holidays' });
+  }
+});
+
+// POST /api/admin/holidays - Add or update a custom holiday
+router.post('/holidays', async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { name, holiday_date, calendar_type } = req.body;
+    if (!name || !holiday_date || !/^\d{4}-\d{2}-\d{2}/.test(String(holiday_date))) {
+      res.status(400).json({ error: 'Holiday name and valid date (YYYY-MM-DD) are required' });
+      return;
+    }
+
+    const holiday = await dataService.createHoliday({
+      name: String(name),
+      holiday_date: String(holiday_date),
+      calendar_type: calendar_type === 'gregorian' ? 'gregorian' : 'ethiopian',
+      created_by: req.user?.id
+    });
+
+    res.status(201).json({
+      message: 'Holiday saved successfully',
+      holiday
+    });
+  } catch (err: any) {
+    console.error('Admin create holiday error:', err);
+    res.status(500).json({ error: 'Failed to save holiday' });
+  }
+});
+
+// DELETE /api/admin/holidays/:id - Delete a custom holiday
+router.delete('/holidays/:id', async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: 'Invalid holiday ID' });
+      return;
+    }
+    await dataService.deleteHoliday(id);
+    res.json({ message: 'Holiday deleted successfully' });
+  } catch (err: any) {
+    console.error('Admin delete holiday error:', err);
+    res.status(500).json({ error: 'Failed to delete holiday' });
+  }
+});
+
 export default router;

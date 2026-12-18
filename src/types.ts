@@ -46,7 +46,16 @@ export interface PatientData {
 export interface Appointment {
   week: number;
   date: Date;
+  rawDate?: Date;
   description: string;
+}
+
+export interface CustomHoliday {
+  id?: number;
+  name: string;
+  holiday_date: string; // YYYY-MM-DD (Gregorian)
+  calendar_type?: 'ethiopian' | 'gregorian';
+  created_at?: string;
 }
 
 export interface AppointmentRecord {

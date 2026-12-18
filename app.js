@@ -44,7 +44,8 @@ var memoryStore = {
   patient_profiles: [],
   clinician_patients: [],
   appointments: [],
-  reminders: []
+  reminders: [],
+  holidays: []
 };
 async function seedDefaultAccounts(clientOrMemory, isPg) {
   const envAdminPassword = process.env.DEMO_ADMIN_PASSWORD?.trim();
@@ -295,6 +296,15 @@ async function initDatabase() {
         is_read BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS holidays (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(150) NOT NULL,
+        holiday_date VARCHAR(10) UNIQUE NOT NULL,
+        calendar_type VARCHAR(20) DEFAULT 'ethiopian',
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
     `);
     await seedDefaultAccounts(client, true);
     client.release();
@@ -423,11 +433,30 @@ var dataService = {
     const user = memoryStore.users.find((u) => u.id === userId);
     return { ...profile, name: user?.name, phone: user?.phone, age: user?.age, id_number: user?.id_number };
   },
+  async updateUserBasicInfo(userId, data) {
+    if (isConnectedToPostgres) {
+      await pool.query(`
+        UPDATE users
+        SET name = COALESCE($2, name),
+            age = COALESCE($3, age),
+            id_number = COALESCE($4, id_number),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+      `, [userId, data.name || null, data.age || null, data.id_number || null]);
+      return;
+    }
+    const user = memoryStore.users.find((u) => u.id === userId);
+    if (user) {
+      if (data.name !== void 0) user.name = data.name;
+      if (data.age !== void 0) user.age = data.age;
+      if (data.id_number !== void 0) user.id_number = data.id_number;
+    }
+  },
   async upsertPatientProfile(userId, profileData) {
     if (isConnectedToPostgres) {
       const res = await pool.query(`
         INSERT INTO patient_profiles (user_id, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, quiz_progress, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::jsonb, '{"totalScore": 0, "sectionResults": {}}'::jsonb), CURRENT_TIMESTAMP)
         ON CONFLICT (user_id) DO UPDATE SET
           lnmp = COALESCE(EXCLUDED.lnmp, patient_profiles.lnmp),
           ga_weeks = COALESCE(EXCLUDED.ga_weeks, patient_profiles.ga_weeks),
@@ -438,7 +467,7 @@ var dataService = {
           rh_factor = COALESCE(EXCLUDED.rh_factor, patient_profiles.rh_factor),
           risk_notes = COALESCE(EXCLUDED.risk_notes, patient_profiles.risk_notes),
           emergency_contact = COALESCE(EXCLUDED.emergency_contact, patient_profiles.emergency_contact),
-          quiz_progress = COALESCE(EXCLUDED.quiz_progress, patient_profiles.quiz_progress),
+          quiz_progress = COALESCE($11::jsonb, patient_profiles.quiz_progress),
           updated_at = CURRENT_TIMESTAMP
         RETURNING *
       `, [
@@ -447,12 +476,12 @@ var dataService = {
         profileData.ga_weeks ?? null,
         profileData.ga_days ?? null,
         profileData.ga_known_date || null,
-        profileData.calculation_method || "lnmp",
+        profileData.calculation_method || null,
         profileData.blood_type || null,
         profileData.rh_factor || null,
         profileData.risk_notes || null,
         profileData.emergency_contact || null,
-        profileData.quiz_progress ? JSON.stringify(profileData.quiz_progress) : "{}"
+        profileData.quiz_progress !== void 0 ? JSON.stringify(profileData.quiz_progress) : null
       ]);
       return res.rows[0];
     }
@@ -467,7 +496,8 @@ var dataService = {
       };
       memoryStore.patient_profiles.push(existing);
     }
-    Object.assign(existing, profileData, { updated_at: /* @__PURE__ */ new Date() });
+    const cleanData = Object.fromEntries(Object.entries(profileData).filter(([, v]) => v !== void 0));
+    Object.assign(existing, cleanData, { updated_at: /* @__PURE__ */ new Date() });
     return existing;
   },
   // --- CLINICIAN - PATIENT ASSIGNMENTS ---
@@ -764,6 +794,57 @@ var dataService = {
       missedAppointments: memoryStore.appointments.filter((a) => a.status === "missed").length,
       scheduledAppointments: memoryStore.appointments.filter((a) => a.status === "scheduled").length
     };
+  },
+  // --- CUSTOM HOLIDAYS ---
+  async getHolidays() {
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        SELECT id, name, holiday_date, calendar_type, created_at
+        FROM holidays
+        ORDER BY holiday_date ASC
+      `);
+      return res.rows;
+    }
+    return [...memoryStore.holidays].sort((a, b) => a.holiday_date.localeCompare(b.holiday_date));
+  },
+  async createHoliday(data) {
+    const cleanDate = data.holiday_date.trim().slice(0, 10);
+    const calType = data.calendar_type === "gregorian" ? "gregorian" : "ethiopian";
+    if (isConnectedToPostgres) {
+      const res = await pool.query(`
+        INSERT INTO holidays (name, holiday_date, calendar_type, created_by)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (holiday_date) DO UPDATE SET
+          name = EXCLUDED.name,
+          calendar_type = EXCLUDED.calendar_type
+        RETURNING id, name, holiday_date, calendar_type, created_at
+      `, [data.name.trim(), cleanDate, calType, data.created_by || null]);
+      return res.rows[0];
+    }
+    const existing = memoryStore.holidays.find((h) => h.holiday_date === cleanDate);
+    if (existing) {
+      existing.name = data.name.trim();
+      existing.calendar_type = calType;
+      return existing;
+    }
+    const newId = memoryStore.holidays.length > 0 ? Math.max(...memoryStore.holidays.map((h) => h.id)) + 1 : 1;
+    const holiday = {
+      id: newId,
+      name: data.name.trim(),
+      holiday_date: cleanDate,
+      calendar_type: calType,
+      created_by: data.created_by || null,
+      created_at: /* @__PURE__ */ new Date()
+    };
+    memoryStore.holidays.push(holiday);
+    return holiday;
+  },
+  async deleteHoliday(id) {
+    if (isConnectedToPostgres) {
+      await pool.query("DELETE FROM holidays WHERE id = $1", [id]);
+      return;
+    }
+    memoryStore.holidays = memoryStore.holidays.filter((h) => h.id !== id);
   }
 };
 
@@ -950,7 +1031,10 @@ router2.get("/me", authenticateToken, requireRole("patient"), async (req, res) =
 router2.put("/me", authenticateToken, requireRole("patient"), async (req, res) => {
   try {
     const userId = req.user.id;
-    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, quiz_progress } = req.body;
+    const { name, age, id_number, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, quiz_progress } = req.body;
+    if (name !== void 0 || age !== void 0 || id_number !== void 0) {
+      await dataService.updateUserBasicInfo(userId, { name, age, id_number });
+    }
     const updatedProfile = await dataService.upsertPatientProfile(userId, {
       lnmp,
       ga_weeks,
@@ -962,9 +1046,10 @@ router2.put("/me", authenticateToken, requireRole("patient"), async (req, res) =
       risk_notes,
       quiz_progress
     });
+    const fullProfile = await dataService.getPatientProfile(userId);
     res.json({
       message: "Patient profile synced successfully",
-      profile: updatedProfile
+      profile: fullProfile || updatedProfile
     });
   } catch (err) {
     console.error("Update patient profile error:", err);
@@ -1275,6 +1360,51 @@ router4.post("/clinicians", async (req, res) => {
     res.status(500).json({ error: "Failed to create clinician account" });
   }
 });
+router4.get("/holidays", async (_req, res) => {
+  try {
+    const holidays = await dataService.getHolidays();
+    res.json({ holidays });
+  } catch (err) {
+    console.error("Admin get holidays error:", err);
+    res.status(500).json({ error: "Failed to retrieve holidays" });
+  }
+});
+router4.post("/holidays", async (req, res) => {
+  try {
+    const { name, holiday_date, calendar_type } = req.body;
+    if (!name || !holiday_date || !/^\d{4}-\d{2}-\d{2}/.test(String(holiday_date))) {
+      res.status(400).json({ error: "Holiday name and valid date (YYYY-MM-DD) are required" });
+      return;
+    }
+    const holiday = await dataService.createHoliday({
+      name: String(name),
+      holiday_date: String(holiday_date),
+      calendar_type: calendar_type === "gregorian" ? "gregorian" : "ethiopian",
+      created_by: req.user?.id
+    });
+    res.status(201).json({
+      message: "Holiday saved successfully",
+      holiday
+    });
+  } catch (err) {
+    console.error("Admin create holiday error:", err);
+    res.status(500).json({ error: "Failed to save holiday" });
+  }
+});
+router4.delete("/holidays/:id", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid holiday ID" });
+      return;
+    }
+    await dataService.deleteHoliday(id);
+    res.json({ message: "Holiday deleted successfully" });
+  } catch (err) {
+    console.error("Admin delete holiday error:", err);
+    res.status(500).json({ error: "Failed to delete holiday" });
+  }
+});
 var admin_default = router4;
 
 // server/index.ts
@@ -1335,6 +1465,15 @@ app.use("/api/auth", auth_default);
 app.use("/api/patients", patients_default);
 app.use("/api/clinician", clinicians_default);
 app.use("/api/admin", admin_default);
+app.get("/api/holidays", async (_req, res) => {
+  try {
+    const holidays = await dataService.getHolidays();
+    res.json({ holidays });
+  } catch (err) {
+    console.error("Public get holidays error:", err);
+    res.status(500).json({ error: "Failed to retrieve holidays" });
+  }
+});
 app.get("/api/health", handleHealth);
 app.use("/api/*", (req, res) => {
   res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });

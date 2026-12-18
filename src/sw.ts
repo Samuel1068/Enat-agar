@@ -51,6 +51,8 @@ interface StoredAppointment {
   description: string;
   dateStr: string;
   displayDate: string;
+  rawDateStr?: string;
+  rawDisplayDate?: string;
 }
 
 interface NotificationConfig {
@@ -95,40 +97,70 @@ async function checkAndNotify(force: boolean = false): Promise<void> {
 
     const tomorrowStr = getTomorrowStr();
 
-    for (const apt of appointments) {
-      if (apt.dateStr !== tomorrowStr) continue;
-
-      const notifKey = `notified_${apt.week}_${apt.dateStr}`;
+    const triggerNotice = async (
+      notifKey: string,
+      notifTitle: string,
+      notifBody: string,
+      apt: StoredAppointment,
+      kind: 'milestone' | 'appointment'
+    ) => {
       const alreadySent = await dbGet<boolean>(notifKey);
-      if (alreadySent) continue;
+      if (alreadySent) return;
 
-      await self.registration.showNotification('የቀጠሮ ማስታወሻ – Enat Agar', {
-        body: 'ነገ የእርግዝና ክትትል ቀጠሮ አለሽ፡፡',
+      const baseOptions: NotificationOptions = {
+        body: notifBody,
         icon: './icon.svg',
         badge: './icon.svg',
         tag: notifKey,
-        requireInteraction: true,
-        // Strong vibration pattern for audible/physical alert
         // @ts-ignore
         vibrate: [300, 100, 300, 100, 500, 200, 500],
-        data: { 
-          week: apt.week, 
+        data: {
+          week: apt.week,
           date: apt.dateStr,
-          description: apt.description 
-        },
-        actions: [
-          {
-            action: 'open',
-            title: 'መተግበሪያውን ክፈት'
-          },
-          {
-            action: 'dismiss',
-            title: 'አሰናብት'
-          }
-        ]
-      });
+          kind,
+          description: apt.description
+        }
+      };
+
+      try {
+        await self.registration.showNotification(notifTitle, {
+          ...baseOptions,
+          requireInteraction: true,
+          // @ts-ignore
+          actions: [
+            { action: 'open', title: 'መተግበሪያውን ክፈት' },
+            { action: 'dismiss', title: 'አሰናብት' }
+          ]
+        });
+      } catch {
+        await self.registration.showNotification(notifTitle, baseOptions);
+      }
 
       await dbSet(notifKey, true);
+    };
+
+    for (const apt of appointments) {
+      if (apt.rawDateStr && apt.rawDateStr !== apt.dateStr && apt.rawDateStr === tomorrowStr) {
+        const rawKey = `notified_${apt.week}_milestone_${apt.rawDateStr}_${notifHour}_${notifMinute}`;
+        await triggerNotice(
+          rawKey,
+          'የቀጠሮ ማስታወሻ – Enat Agar',
+          `ነገ (${apt.rawDisplayDate || ''}) የ${apt.week}ኛው ሳምንት ቀጠሮ ነበር፤ በእረፍት/በዓል ምክንያት ወደ ${apt.displayDate} ተዛውሯል።`,
+          apt,
+          'milestone'
+        );
+      }
+
+      if (apt.dateStr === tomorrowStr) {
+        const apptKey = `notified_${apt.week}_appointment_${apt.dateStr}_${notifHour}_${notifMinute}`;
+        await triggerNotice(
+          apptKey,
+          'የቀጠሮ ማስታወሻ – Enat Agar',
+          `ነገ የእርግዝና ክትትል ቀጠሮ አለሽ (${apt.description})፡፡`,
+          apt,
+          'appointment'
+        );
+      }
     }
   } catch (err) {
     console.error('[SW] checkAndNotify error:', err);
