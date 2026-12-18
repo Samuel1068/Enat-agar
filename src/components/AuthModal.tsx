@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Lock, Phone, User as UserIcon, Shield, Stethoscope, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
+import { X, Lock, Phone, User as UserIcon, Shield, Stethoscope, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
 import { User } from '../types';
 
@@ -56,18 +56,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
     }
   };
 
-  const showDemoLogins = import.meta.env.VITE_SHOW_DEMO_LOGINS !== 'false';
-  const demoAdminPassword = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || 'admin123';
-  const demoClinicianPassword = import.meta.env.VITE_DEMO_CLINICIAN_PASSWORD || 'clinician123';
-  const demoPatientPassword = import.meta.env.VITE_DEMO_PATIENT_PASSWORD || 'patient123';
-
-  const fillDemo = (demoPhone: string, demoPass: string) => {
-    setMode('login');
-    setPhone(demoPhone);
-    setPassword(demoPass);
-    setError(null);
-  };
-
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
@@ -104,39 +92,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                 </p>
               </div>
             </div>
-
-            {/* Quick Demo Logins Pill Box */}
-            {showDemoLogins && (
-              <div className="mt-4 pt-3 border-t border-white/20">
-                <div className="text-[11px] font-semibold tracking-wider uppercase text-white/90 mb-2 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  የሙከራ አካውንቶች (Quick Demo Logins):
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => fillDemo('0911000000', demoAdminPassword)}
-                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                  >
-                    👑 Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillDemo('0922000000', demoClinicianPassword)}
-                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                  >
-                    🩺 Clinician
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillDemo('0933000000', demoPatientPassword)}
-                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                  >
-                    🤰 Patient
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Form Content */}
@@ -279,7 +234,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="0911000000"
+                    placeholder="09..."
                     className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                   />
                 </div>

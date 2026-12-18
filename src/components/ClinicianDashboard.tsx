@@ -454,7 +454,7 @@ export const ClinicianDashboard: React.FC<ClinicianDashboardProps> = ({ currentU
                         required
                         value={credPhone}
                         onChange={(e) => setCredPhone(e.target.value)}
-                        placeholder="0933000000"
+                        placeholder="09..."
                         className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
                       />
                     </div>
