@@ -4,27 +4,117 @@
 
 @layer base {
   :root {
-    --color-primary: #0D9488;
-    --color-primary-light: #CCFBF1;
-    --color-danger: #E11D48;
+    /* Patient Portal - Warm Rose/Coral */
+    --p-primary: #E11D48;
+    --p-primary-light: #FFE4E6;
+    --p-primary-dark: #BE123C;
+    --p-bg: #FFF1F2;
+    --p-card: #FFFFFF;
+    --p-text: #1E293B;
+    --p-muted: #64748B;
+    --p-border: #FECDD3;
+
+    /* Clinician Portal - Emerald/Teal */
+    --c-primary: #059669;
+    --c-primary-light: #D1FAE5;
+    --c-primary-dark: #047857;
+    --c-bg: #F0FDF4;
+    --c-card: #FFFFFF;
+    --c-text: #1E293B;
+    --c-muted: #64748B;
+    --c-border: #A7F3D0;
+
+    /* Admin Portal - Indigo/Slate */
+    --a-primary: #4F46E5;
+    --a-primary-light: #EEF2FF;
+    --a-primary-dark: #3730A3;
+    --a-bg: #F8FAFC;
+    --a-card: #FFFFFF;
+    --a-text: #1E293B;
+    --a-muted: #64748B;
+    --a-border: #C7D2FE;
+
+    /* Shared Semantic Colors */
+    --color-danger: #EF4444;
+    --color-danger-light: #FEF2F2;
     --color-warning: #F59E0B;
-    --color-app-bg: #F8FAFC;
-    --color-card: #FFFFFF;
-    --color-text-dark: #1E293B;
-    --color-text-muted: #64748B;
-    --color-border: #E2E8F0;
+    --color-warning-light: #FFFBEB;
+    --color-success: #10B981;
+    --color-success-light: #ECFDF5;
   }
 
-  html,
-  body {
+  html, body {
     overflow-x: clip;
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply antialiased;
     font-family: "Segoe UI", Tahoma, Geneva, Verdana, "Inter", ui-sans-serif, system-ui, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* Patient Portal Theme */
+  [data-portal="patient"] body,
+  [data-portal="patient"] {
+    background-color: var(--p-bg);
+    color: var(--p-text);
+  }
+  [data-portal="patient"] .portal-bg { background-color: var(--p-bg); }
+  [data-portal="patient"] .portal-card { background-color: var(--p-card); }
+  [data-portal="patient"] .portal-primary { color: var(--p-primary); }
+  [data-portal="patient"] .portal-primary-bg { background-color: var(--p-primary); }
+  [data-portal="patient"] .portal-primary-light { background-color: var(--p-primary-light); }
+  [data-portal="patient"] .portal-primary-border { border-color: var(--p-border); }
+  [data-portal="patient"] .portal-text { color: var(--p-text); }
+  [data-portal="patient"] .portal-muted { color: var(--p-muted); }
+  [data-portal="patient"] .portal-border { border-color: var(--p-border); }
+  [data-portal="patient"] .portal-primary-ring { --tw-ring-color: var(--p-primary); }
+  [data-portal="patient"] .hover\:portal-primary:hover { background-color: var(--p-primary); }
+  [data-portal="patient"] .hover\:portal-primary-bg:hover { background-color: var(--p-primary-light); }
+  [data-portal="patient"] .hover\:portal-primary-text:hover { color: var(--p-primary); }
+  [data-portal="patient"] .text-portal-primary { color: var(--p-primary); }
+  [data-portal="patient"] .bg-portal-primary { background-color: var(--p-primary); }
+  [data-portal="patient"] .bg-portal-primary-light { background-color: var(--p-primary-light); }
+  [data-portal="patient"] .border-portal-primary { border-color: var(--p-primary); }
+  [data-portal="patient"] .ring-portal-primary { --tw-ring-color: var(--p-primary); }
+
+  /* Clinician Portal Theme */
+  [data-portal="clinician"] body,
+  [data-portal="clinician"] {
+    background-color: var(--c-bg);
+    color: var(--c-text);
+  }
+  [data-portal="clinician"] .portal-bg { background-color: var(--c-bg); }
+  [data-portal="clinician"] .portal-card { background-color: var(--c-card); }
+  [data-portal="clinician"] .portal-primary-bg { background-color: var(--c-primary); }
+  [data-portal="clinician"] .portal-primary-light { background-color: var(--c-primary-light); }
+  [data-portal="clinician"] .portal-primary-border { border-color: var(--c-border); }
+  [data-portal="clinician"] .portal-text { color: var(--c-text); }
+  [data-portal="clinician"] .portal-muted { color: var(--c-muted); }
+  [data-portal="clinician"] .portal-border { border-color: var(--c-border); }
+  [data-portal="clinician"] .text-portal-primary { color: var(--c-primary); }
+  [data-portal="clinician"] .bg-portal-primary { background-color: var(--c-primary); }
+  [data-portal="clinician"] .bg-portal-primary-light { background-color: var(--c-primary-light); }
+  [data-portal="clinician"] .border-portal-primary { border-color: var(--c-primary); }
+
+  /* Admin Portal Theme */
+  [data-portal="admin"] body,
+  [data-portal="admin"] {
+    background-color: var(--a-bg);
+    color: var(--a-text);
+  }
+  [data-portal="admin"] .portal-bg { background-color: var(--a-bg); }
+  [data-portal="admin"] .portal-card { background-color: var(--a-card); }
+  [data-portal="admin"] .portal-primary-bg { background-color: var(--a-primary); }
+  [data-portal="admin"] .portal-primary-light { background-color: var(--a-primary-light); }
+  [data-portal="admin"] .portal-primary-border { border-color: var(--a-border); }
+  [data-portal="admin"] .portal-text { color: var(--a-text); }
+  [data-portal="admin"] .portal-muted { color: var(--a-muted); }
+  [data-portal="admin"] .portal-border { border-color: var(--a-border); }
+  [data-portal="admin"] .text-portal-primary { color: var(--a-primary); }
+  [data-portal="admin"] .bg-portal-primary { background-color: var(--a-primary); }
+  [data-portal="admin"] .bg-portal-primary-light { background-color: var(--a-primary-light); }
+  [data-portal="admin"] .border-portal-primary { border-color: var(--a-primary); }
 }
 
 @layer components {
@@ -32,21 +122,91 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
 
-  /* Custom color utilities */
-  .bg-app-bg { background-color: var(--color-app-bg); }
-  .bg-primary { background-color: var(--color-primary); }
-  .bg-primary-light { background-color: var(--color-primary-light); }
-  .bg-danger { background-color: var(--color-danger); }
-  .bg-warning { background-color: var(--color-warning); }
-  .bg-card { background-color: var(--color-card); }
-  .text-primary { color: var(--color-primary); }
-  .text-danger { color: var(--color-danger); }
-  .text-warning { color: var(--color-warning); }
-  .text-text-dark { color: var(--color-text-dark); }
-  .text-text-muted { color: var(--color-text-muted); }
-  .border-border { border-color: var(--color-border); }
-  .border-primary { border-color: var(--color-primary); }
-  .ring-primary { --tw-ring-color: var(--color-primary); }
-  .hover\:bg-primary:hover { background-color: var(--color-primary); }
-  .focus\:ring-primary:focus { --tw-ring-color: var(--color-primary); }
+  /* Card base */
+  .card {
+    @apply portal-card rounded-2xl border portal-primary-border shadow-sm;
+  }
+  .card-hover {
+    @apply card transition-all hover:shadow-md;
+  }
+
+  /* Button variants */
+  .btn-primary {
+    @apply text-white font-bold rounded-xl shadow-md transition-all active:scale-[0.97] cursor-pointer;
+  }
+  .btn-primary:hover {
+    @apply brightness-110;
+  }
+
+  /* Form inputs */
+  .form-input {
+    @apply w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-200 bg-white
+           focus:outline-none focus:ring-2 focus:ring-portal-primary/20 focus:border-portal-primary transition-all;
+  }
+
+  /* Badge */
+  .badge {
+    @apply text-[10px] font-bold px-2 py-0.5 rounded-full;
+  }
+
+  /* Section heading */
+  .section-title {
+    @apply text-lg font-bold portal-text;
+  }
+  .section-subtitle {
+    @apply text-xs portal-muted;
+  }
+
+  /* Sidebar nav item */
+  .sidebar-item {
+    @apply flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all cursor-pointer;
+  }
+  .sidebar-item:hover {
+    @apply bg-black/5;
+  }
+  .sidebar-item.active {
+    @apply text-white shadow-md;
+  }
+
+  /* Progress bar */
+  .progress-bar {
+    @apply h-2 rounded-full bg-gray-200 overflow-hidden;
+  }
+  .progress-fill {
+    @apply h-full rounded-full transition-all duration-500;
+  }
+
+  /* Dashboard stat card */
+  .stat-card {
+    @apply card p-4 flex flex-col gap-1;
+  }
+  .stat-value {
+    @apply text-2xl font-extrabold portal-text;
+  }
+  .stat-label {
+    @apply text-[11px] text-gray-500 font-medium;
+  }
+
+  /* Patient card in clinician list */
+  .patient-list-card {
+    @apply card p-4 cursor-pointer transition-all hover:shadow-md;
+  }
+
+  /* Empty state */
+  .empty-state {
+    @apply card p-8 text-center space-y-3;
+  }
+
+  /* Mobile bottom nav */
+  .bottom-nav-item {
+    @apply flex flex-col items-center gap-1 px-1 py-1 transition-all flex-1 min-w-0;
+  }
+
+  /* Modal overlay */
+  .modal-overlay {
+    @apply fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm;
+  }
+  .modal-content {
+    @apply portal-card rounded-3xl shadow-2xl w-full max-h-[90dvh] overflow-hidden flex flex-col;
+  }
 }

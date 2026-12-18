@@ -1,14 +1,14 @@
 import { useState, useEffect, FormEvent, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  UserPlus, 
-  Activity, 
-  Calendar, 
-  Clock, 
-  Info, 
-  AlertTriangle, 
-  Stethoscope, 
-  Baby, 
+import {
+  UserPlus,
+  Activity,
+  Calendar,
+  Clock,
+  Info,
+  AlertTriangle,
+  Stethoscope,
+  Baby,
   Menu,
   X,
   ChevronRight,
@@ -30,7 +30,8 @@ import {
   LogOut,
   LogIn,
   Shield,
-  KeyRound
+  KeyRound,
+  FlaskConical,
 } from 'lucide-react';
 import { format, addDays, differenceInDays, startOfDay } from 'date-fns';
 import { cn } from '@/src/lib/utils';
@@ -40,6 +41,7 @@ import { ANC_SERVICES } from '@/src/constants';
 import { QUIZ_DATA, QuizSection, Question } from './quizData';
 import { EthiopianDatePicker } from '@/src/components/EthiopianDatePicker';
 import { AuthModal } from '@/src/components/AuthModal';
+import { PatientDashboard } from '@/src/components/PatientDashboard';
 import { ClinicianDashboard } from '@/src/components/ClinicianDashboard';
 import { AdminDashboard } from '@/src/components/AdminDashboard';
 import { api, getAuthToken } from '@/src/api';
@@ -346,6 +348,13 @@ export default function App() {
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
   );
 
+  // Determine portal theme based on current user role
+  const portalTheme = currentUser?.role === 'clinician'
+    ? 'clinician'
+    : currentUser?.role === 'admin'
+      ? 'admin'
+      : 'patient';
+
   const requestNotificationPermission = useCallback(async (): Promise<NotificationPermission> => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
       return 'denied';
@@ -423,7 +432,11 @@ export default function App() {
           } else if (res.user.role === 'admin') {
             setActiveTab('admin-portal');
           } else {
-            setPatient(prev => mapProfileToPatient(res.user, res.profile, prev));
+            const p = mapProfileToPatient(res.user, res.profile, patient);
+            if (p) {
+              setPatient(p);
+              setActiveTab('dashboard');
+            }
           }
         }
       })
@@ -657,80 +670,104 @@ export default function App() {
   const tabs = [
     ...(currentUser?.role === 'clinician' ? [{ id: 'clinician-portal', label: 'ባለሙያ ፖርታል', icon: Stethoscope }] : []),
     ...(currentUser?.role === 'admin' ? [{ id: 'admin-portal', label: 'አስተዳዳሪ', icon: Shield }] : []),
+    { id: 'dashboard', label: 'መነሻ', icon: Activity, hidden: currentUser?.role !== 'patient' && !patient },
     { id: 'registration', label: 'ምዝገባ', icon: UserPlus },
     { id: 'tracker', label: 'መከታተያ', icon: Activity },
     { id: 'reminders', label: 'ቀጠሮዎች', icon: Calendar },
     { id: 'quiz', label: 'ጥያቄ', icon: HelpCircle },
     { id: 'pre-pregnancy', label: 'ቅድመ ዝግጅት', icon: Heart },
-    { id: 'symptoms', label: 'ምልክቶች', icon: Info },
+    { id: 'symptoms', label: 'ምልክቶች', icon: Stethoscope },
     { id: 'danger-signs', label: 'አደገኛ ምልክቶች', icon: AlertTriangle },
-    { id: 'testing', label: 'ምርመራ', icon: Stethoscope },
+    { id: 'testing', label: 'ምርመራ', icon: FlaskConical },
     { id: 'general-info', label: 'አጠቃላይ መረጃ', icon: Baby },
-    { id: 'labor', label: 'የምጥ ምልክቶች', icon: AlertTriangle },
-    { id: 'postnatal', label: 'ድህረ ወሊድ', icon: Baby },
-  ];
+    { id: 'labor', label: 'የምጥ ምልክቶች', icon: Heart },
+    { id: 'postnatal', label: 'ድህረ ወሊድ', icon: Shield },
+  ].filter(t => !t.hidden);
 
   const renderContent = () => {
-    switch (activeTab) {
-      case 'clinician-portal':
-        return currentUser ? <ClinicianDashboard currentUser={currentUser} /> : null;
-      case 'admin-portal':
-        return currentUser ? <AdminDashboard currentUser={currentUser} /> : null;
-      case 'registration':
-        return (
-          <RegistrationView
-            patient={patient}
-            setPatient={setPatient}
-            currentUser={currentUser}
-            setCurrentUser={setCurrentUser}
-            onComplete={() => setActiveTab('tracker')}
-            notifConfig={notifConfig}
-            onNotifConfigChange={setNotifConfig}
-            permissionStatus={permissionStatus}
-            onRequestPermission={requestNotificationPermission}
-            onSendTestNotification={sendTestNotification}
-          />
-        );
-      case 'quiz':
-        return <QuizView patient={patient} setPatient={setPatient} calculateGA={calculateGA} />;
-      case 'tracker':
-        return <TrackerView patient={patient} calculateGA={calculateGA} calculateEDD={calculateEDD} />;
-      case 'reminders':
-        return <RemindersView patient={patient} getANCSchedule={getANCSchedule} notifConfig={notifConfig} />;
-      case 'pre-pregnancy':
-        return <PrePregnancyView />;
-      case 'symptoms':
-        return <SymptomsView />;
-      case 'danger-signs':
-        return <DangerSignsView />;
-      case 'testing':
-        return <TestingView />;
-      case 'general-info':
-        return <GeneralInfoView />;
-      case 'labor':
-        return <LaborSignsView />;
-      case 'postnatal':
-        return <PostnatalView />;
-      default:
-        return (
-          <RegistrationView
-            patient={patient}
-            setPatient={setPatient}
-            currentUser={currentUser}
-            setCurrentUser={setCurrentUser}
-            onComplete={() => setActiveTab('tracker')}
-            notifConfig={notifConfig}
-            onNotifConfigChange={setNotifConfig}
-            permissionStatus={permissionStatus}
-            onRequestPermission={requestNotificationPermission}
-            onSendTestNotification={sendTestNotification}
-          />
-        );
+    if (currentUser?.role === 'clinician') {
+      return <ClinicianDashboard currentUser={currentUser} />;
     }
+    if (currentUser?.role === 'admin') {
+      return <AdminDashboard currentUser={currentUser} />;
+    }
+    // Patient views
+    if (activeTab === 'dashboard' && patient) {
+      return <PatientDashboard patient={patient} onNavigate={setActiveTab} notificationEnabled={notifConfig.enabled && permissionStatus === 'granted'} />;
+    }
+    if (activeTab === 'clinician-portal') {
+      return currentUser ? <ClinicianDashboard currentUser={currentUser} /> : null;
+    }
+    if (activeTab === 'admin-portal') {
+      return currentUser ? <AdminDashboard currentUser={currentUser} /> : null;
+    }
+    if (activeTab === 'registration') {
+      if (patient) {
+        return <TrackerView patient={patient} calculateGA={calculateGA} calculateEDD={calculateEDD} />;
+      }
+      return (
+        <RegistrationView
+          patient={patient}
+          setPatient={setPatient}
+          currentUser={currentUser}
+          setCurrentUser={setCurrentUser}
+          onComplete={() => { setActiveTab('dashboard'); }}
+          notifConfig={notifConfig}
+          onNotifConfigChange={setNotifConfig}
+          permissionStatus={permissionStatus}
+          onRequestPermission={requestNotificationPermission}
+          onSendTestNotification={sendTestNotification}
+        />
+      );
+    }
+    if (activeTab === 'quiz') {
+      return <QuizView patient={patient} setPatient={setPatient} calculateGA={calculateGA} />;
+    }
+    if (activeTab === 'tracker') {
+      return <TrackerView patient={patient} calculateGA={calculateGA} calculateEDD={calculateEDD} />;
+    }
+    if (activeTab === 'reminders') {
+      return <RemindersView patient={patient} getANCSchedule={getANCSchedule} notifConfig={notifConfig} />;
+    }
+    if (activeTab === 'pre-pregnancy') {
+      return <PrePregnancyView />;
+    }
+    if (activeTab === 'symptoms') {
+      return <SymptomsView />;
+    }
+    if (activeTab === 'danger-signs') {
+      return <DangerSignsView />;
+    }
+    if (activeTab === 'testing') {
+      return <TestingView />;
+    }
+    if (activeTab === 'general-info') {
+      return <GeneralInfoView />;
+    }
+    if (activeTab === 'labor') {
+      return <LaborSignsView />;
+    }
+    if (activeTab === 'postnatal') {
+      return <PostnatalView />;
+    }
+    return (
+      <RegistrationView
+        patient={patient}
+        setPatient={setPatient}
+        currentUser={currentUser}
+        setCurrentUser={setCurrentUser}
+        onComplete={() => { setActiveTab('dashboard'); }}
+        notifConfig={notifConfig}
+        onNotifConfigChange={setNotifConfig}
+        permissionStatus={permissionStatus}
+        onRequestPermission={requestNotificationPermission}
+        onSendTestNotification={sendTestNotification}
+      />
+    );
   };
 
   return (
-    <div className="min-h-screen bg-app-bg text-text-dark font-sans pb-24">
+    <div data-portal={portalTheme} className="min-h-screen bg-app-bg text-text-dark font-sans pb-24">
       {/* Install Prompt Modal */}
       <AnimatePresence>
         {showInstallModal && (
@@ -793,9 +830,7 @@ export default function App() {
               const hydrated = mapProfileToPatient(u, res.profile, patient);
               if (hydrated) {
                 setPatient(hydrated);
-                // If local guest data existed before login and server had none, sync it up now
-                const serverHasGa = Boolean(res.profile?.lnmp || res.profile?.ga_known_date || res.profile?.ga_weeks != null);
-                if (!serverHasGa && patient) {
+                if (!res.profile?.lnmp && !res.profile?.ga_known_date && res.profile?.ga_weeks == null && patient) {
                   const effectiveLnmp = patient.calculationMethod === 'ga'
                     ? getEffectiveStartDate(patient).toISOString()
                     : patient.lnmp;
@@ -808,12 +843,12 @@ export default function App() {
                     quiz_progress: patient.quizProgress
                   }).catch(() => {});
                 }
-                setActiveTab('tracker');
+                setActiveTab('dashboard');
               } else {
                 setActiveTab('registration');
               }
             } catch {
-              setActiveTab(patient ? 'tracker' : 'registration');
+              setActiveTab(patient ? 'dashboard' : 'registration');
             }
           }
         }}
