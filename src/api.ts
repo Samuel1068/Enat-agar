@@ -1,4 +1,26 @@
-import { User, PatientData, AppointmentRecord, ReminderRecord, ClinicianPatientSummary, AdminStats, CustomHoliday } from './types';
+import {
+  User, PatientData, AppointmentRecord, ReminderRecord, ClinicianPatientSummary, AdminStats, CustomHoliday,
+  AdminPatientRow, AdminClinicianRow, AdminAccountRow, SentReminder
+} from './types';
+
+/** Pregnancy and contact fields shared by every "register a patient" form. */
+export interface NewPatientPayload {
+  phone: string;
+  name: string;
+  age?: string;
+  id_number?: string;
+  password?: string;
+  lnmp?: string;
+  ga_weeks?: number;
+  ga_days?: number;
+  ga_known_date?: string;
+  calculation_method?: 'lnmp' | 'ga';
+  blood_type?: string;
+  rh_factor?: string;
+  risk_notes?: string;
+  emergency_contact?: string;
+  notes?: string;
+}
 
 function getApiBase(): string {
   if (typeof window !== 'undefined') {
@@ -80,6 +102,24 @@ export const api = {
     return request<{ user: User; profile: any }>('/auth/me');
   },
 
+  async changePassword(currentPassword: string, newPassword: string) {
+    return request<{ message: string }>('/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+    });
+  },
+
+  async updateMyStaffProfile(payload: { name?: string; specialty?: string; facility_name?: string }) {
+    return request<{ message: string; user: User }>('/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getHealth() {
+    return request<{ status: string; postgresConnected: boolean; postgresError?: string | null; timestamp: string }>('/health');
+  },
+
   logout() {
     setAuthToken(null);
   },
@@ -115,22 +155,18 @@ export const api = {
     });
   },
 
-  async registerNewPatient(payload: {
-    phone: string;
-    name: string;
-    age?: string;
-    id_number?: string;
-    password?: string;
-    lnmp?: string;
-    ga_weeks?: number;
-    ga_days?: number;
-    ga_known_date?: string;
-    calculation_method?: 'lnmp' | 'ga';
-    blood_type?: string;
-    rh_factor?: string;
-    risk_notes?: string;
-    notes?: string;
-  }) {
+  async getSentReminders() {
+    return request<{ reminders: SentReminder[] }>('/clinician/reminders');
+  },
+
+  async sendBulkReminder(payload: { patient_ids: number[]; title: string; message: string; reminder_type?: string }) {
+    return request<{ message: string; sent: number[]; skipped: number[] }>('/clinician/reminders/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async registerNewPatient(payload: NewPatientPayload) {
     return request<{ message: string; patient: any }>('/clinician/patients/register-new', {
       method: 'POST',
       body: JSON.stringify(payload)
@@ -181,22 +217,67 @@ export const api = {
   },
 
   async getAllPatients() {
-    return request<{ patients: any[] }>('/admin/patients');
+    return request<{ patients: AdminPatientRow[] }>('/admin/patients');
   },
 
   async getAllClinicians() {
-    return request<{ clinicians: any[] }>('/admin/clinicians');
+    return request<{ clinicians: AdminClinicianRow[] }>('/admin/clinicians');
+  },
+
+  async getAllAdmins() {
+    return request<{ admins: AdminAccountRow[] }>('/admin/admins');
+  },
+
+  async createAdmin(payload: { phone: string; name: string; password?: string; id_number?: string }) {
+    return request<{ message: string; admin: AdminAccountRow; tempPassword?: string }>('/admin/admins', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async adminRegisterPatient(payload: NewPatientPayload & { clinician_id?: number }) {
+    return request<{ message: string; patient: any; tempPassword?: string }>('/admin/patients', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async assignPatient(patientId: number, clinicianId: number, move = false) {
+    return request<{ message: string }>('/admin/assignments', {
+      method: 'POST',
+      body: JSON.stringify({ patient_id: patientId, clinician_id: clinicianId, move })
+    });
+  },
+
+  async unassignPatient(clinicianId: number, patientId: number) {
+    return request<{ message: string }>(`/admin/assignments/${clinicianId}/${patientId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async setUserActive(userId: number, isActive: boolean) {
+    return request<{ message: string; is_active: boolean }>(`/admin/users/${userId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: isActive })
+    });
+  },
+
+  async resetUserPassword(userId: number, password?: string) {
+    return request<{ message: string; tempPassword?: string }>(`/admin/users/${userId}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(password ? { password } : {})
+    });
   },
 
   async createClinician(payload: {
     phone: string;
     name: string;
-    password: string;
+    password?: string;
     id_number?: string;
     specialty?: string;
     facility_name?: string;
   }) {
-    return request<{ message: string; clinician: any }>('/admin/clinicians', {
+    return request<{ message: string; clinician: any; tempPassword?: string }>('/admin/clinicians', {
       method: 'POST',
       body: JSON.stringify(payload)
     });

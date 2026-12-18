@@ -177,6 +177,7 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
           password_hash: adminPasswordHash,
           name: 'System Administrator',
           role: 'admin',
+          is_active: true,
           created_at: new Date()
         },
         {
@@ -188,6 +189,7 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
           role: 'clinician',
           specialty: 'Senior Midwife Specialist',
           facility_name: 'Tikur Anbessa Hospital',
+          is_active: true,
           created_at: new Date()
         },
         {
@@ -198,6 +200,7 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
           name: 'Aster Bekele',
           role: 'patient',
           age: '26',
+          is_active: true,
           created_at: new Date()
         }
       ];
@@ -356,6 +359,9 @@ export async function initDatabase() {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+
+    // Incremental migrations for existing databases
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;`);
 
     // Seed PostgreSQL tables
     await seedDefaultAccounts(client, true);

@@ -79,7 +79,7 @@ export function isEthiopianHoliday(date: Date): { isHoliday: boolean; name?: str
   if (ec.month === 1 && ec.day === 1) return { isHoliday: true, name: 'አዲስ ዓመት' };
   if (ec.month === 1 && ec.day === 17) return { isHoliday: true, name: 'መስቀል' };
   if (ec.month === 5 && ec.day === 11) return { isHoliday: true, name: 'ጥምቀት' };
-  if (ec.month === 7 && ec.day === 25) return { isHoliday: true, name: 'የዓድዋ ድል' };
+  if (ec.month === 6 && ec.day === 23) return { isHoliday: true, name: 'የዓድዋ ድል' }; // Yekatit 23 (2 March)
   if (ec.month === 9 && ec.day === 20) return { isHoliday: true, name: 'ግንቦት 20' };
 
   // Admin-configured custom holidays

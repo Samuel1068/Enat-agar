@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   age VARCHAR(10),
   specialty VARCHAR(100), -- For clinicians (e.g. Midwife, Obstetrician, Health Officer)
   facility_name VARCHAR(150), -- Hospital / Health Center name
+  is_active BOOLEAN DEFAULT TRUE, -- FALSE = account deactivated by an admin
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -76,6 +77,16 @@ CREATE TABLE IF NOT EXISTS reminders (
   reminder_type VARCHAR(50) DEFAULT 'appointment', -- 'appointment', 'medication', 'warning', 'general'
   due_date TIMESTAMP WITH TIME ZONE,
   is_read BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 6. Admin-configured Holidays (ANC visits falling on these dates move to the next working day)
+CREATE TABLE IF NOT EXISTS holidays (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  holiday_date VARCHAR(10) UNIQUE NOT NULL, -- Gregorian YYYY-MM-DD
+  calendar_type VARCHAR(20) DEFAULT 'ethiopian', -- calendar the admin entered it in
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 

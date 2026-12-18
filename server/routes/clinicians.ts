@@ -2,12 +2,74 @@ import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { dataService } from '../dataService.js';
 import { authenticateToken, requireRole, AuthRequest } from '../middleware/auth.js';
+import { generateTempPassword } from '../utils/password.js';
 
 const router = Router();
 
 // Apply clinician authorization
 router.use(authenticateToken);
 router.use(requireRole('clinician', 'admin'));
+
+// A clinician may only open or change patients on their own care list; admins may open any.
+async function ensurePatientAccess(req: AuthRequest, res: Response): Promise<number | null> {
+  const patientId = parseInt(req.params.id, 10);
+  if (isNaN(patientId)) {
+    res.status(400).json({ error: 'Invalid patient ID' });
+    return null;
+  }
+  if (req.user!.role === 'admin') return patientId;
+  const allowed = await dataService.isPatientAssignedTo(req.user!.id, patientId);
+  if (!allowed) {
+    res.status(403).json({ error: 'ይህ ታካሚ በእርስዎ ዝርዝር ውስጥ የለም (This patient is not on your care list).' });
+    return null;
+  }
+  return patientId;
+}
+
+// GET /api/clinician/reminders - Messages this clinician has sent
+router.get('/reminders', async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const reminders = await dataService.getRemindersSentBy(req.user!.id);
+    res.json({ reminders });
+  } catch (err: any) {
+    console.error('Clinician list reminders error:', err);
+    res.status(500).json({ error: 'Failed to retrieve messages' });
+  }
+});
+
+// POST /api/clinician/reminders/bulk - Send one message to several patients on the care list
+router.post('/reminders/bulk', async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { patient_ids, title, message, reminder_type, due_date } = req.body;
+    if (!Array.isArray(patient_ids) || patient_ids.length === 0 || !title || !message) {
+      res.status(400).json({ error: 'ታካሚዎች፣ ርዕስ እና መልዕክት ያስፈልጋሉ (Patients, title and message are required)' });
+      return;
+    }
+    const ids = [...new Set(patient_ids.map((id: any) => parseInt(id, 10)).filter((id: number) => !isNaN(id)))] as number[];
+    const sent: number[] = [];
+    const skipped: number[] = [];
+    for (const patientId of ids) {
+      const allowed = req.user!.role === 'admin' || await dataService.isPatientAssignedTo(req.user!.id, patientId);
+      if (!allowed) {
+        skipped.push(patientId);
+        continue;
+      }
+      await dataService.createReminder({
+        patient_id: patientId,
+        clinician_id: req.user!.id,
+        title: String(title).trim(),
+        message: String(message).trim(),
+        reminder_type: reminder_type || 'general',
+        due_date
+      });
+      sent.push(patientId);
+    }
+    res.status(201).json({ message: `Sent to ${sent.length} patient(s)`, sent, skipped });
+  } catch (err: any) {
+    console.error('Bulk reminder error:', err);
+    res.status(500).json({ error: 'Failed to send messages' });
+  }
+});
 
 // GET /api/clinician/patients - List all patients assigned to this clinician
 router.get('/patients', async (req: AuthRequest, res: Response): Promise<void> => {
@@ -80,7 +142,7 @@ router.post('/patients/add-by-credentials', async (req: AuthRequest, res: Respon
 router.post('/patients/register-new', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const clinicianId = req.user!.id;
-    const { phone, name, age, id_number, password, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, notes } = req.body;
+    const { phone, name, age, id_number, password, lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, notes } = req.body;
 
     if (!phone || !name) {
       res.status(400).json({ error: 'ስልክ ቁጥር እና ስም ያስፈልጋል (Phone and name are required)' });
@@ -94,8 +156,8 @@ router.post('/patients/register-new', async (req: AuthRequest, res: Response): P
       return;
     }
 
-    // Use default patient password from env if not specified
-    const rawPassword = password || process.env.DEMO_PATIENT_PASSWORD?.trim() || 'patient123';
+    // Generate a one-time password when the clinician did not set one; it is shown once to hand to the patient
+    const rawPassword = password ? String(password) : generateTempPassword();
     const password_hash = await bcrypt.hash(rawPassword, 10);
 
     const newUser = await dataService.createUser({
@@ -116,7 +178,8 @@ router.post('/patients/register-new', async (req: AuthRequest, res: Response): P
       calculation_method: calculation_method || 'lnmp',
       blood_type,
       rh_factor,
-      risk_notes
+      risk_notes,
+      emergency_contact
     });
 
     // Link to clinician
@@ -142,7 +205,8 @@ router.post('/patients/register-new', async (req: AuthRequest, res: Response): P
 // GET /api/clinician/patients/:id - Patient detailed profile, history, appointments, and reminders
 router.get('/patients/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const profile = await dataService.getPatientProfile(patientId);
 
     if (!profile) {
@@ -167,8 +231,9 @@ router.get('/patients/:id', async (req: AuthRequest, res: Response): Promise<voi
 // PUT /api/clinician/patients/:id - Watch and edit patient profile
 router.put('/patients/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const patientId = parseInt(req.params.id, 10);
-    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, notes } = req.body;
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
+    const { lnmp, ga_weeks, ga_days, ga_known_date, calculation_method, blood_type, rh_factor, risk_notes, emergency_contact, notes } = req.body;
 
     const updatedProfile = await dataService.upsertPatientProfile(patientId, {
       lnmp,
@@ -178,10 +243,11 @@ router.put('/patients/:id', async (req: AuthRequest, res: Response): Promise<voi
       calculation_method,
       blood_type,
       rh_factor,
-      risk_notes
+      risk_notes,
+      emergency_contact
     });
 
-    if (notes) {
+    if (notes && req.user!.role === 'clinician') {
       await dataService.assignPatientToClinician(req.user!.id, patientId, notes);
     }
 
@@ -199,7 +265,8 @@ router.put('/patients/:id', async (req: AuthRequest, res: Response): Promise<voi
 // Clinicians can indicate if a patient missed an appointment
 router.post('/patients/:id/appointment-status', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const clinicianId = req.user!.id;
     const { appointmentId, week, appointmentDate, description, status, missedReason, notes } = req.body;
 
@@ -244,7 +311,8 @@ router.post('/patients/:id/appointment-status', async (req: AuthRequest, res: Re
 // Clinicians can send reminder to their patients
 router.post('/patients/:id/send-reminder', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const patientId = parseInt(req.params.id, 10);
+    const patientId = await ensurePatientAccess(req, res);
+    if (patientId === null) return;
     const clinicianId = req.user!.id;
     const { title, message, reminder_type, due_date } = req.body;
 
