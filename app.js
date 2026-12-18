@@ -47,9 +47,15 @@ var memoryStore = {
   reminders: []
 };
 async function seedDefaultAccounts(clientOrMemory, isPg) {
-  const adminPasswordHash = await bcrypt.hash("admin123", 10);
-  const clinicianPasswordHash = await bcrypt.hash("clinician123", 10);
-  const demoPatientPasswordHash = await bcrypt.hash("patient123", 10);
+  const envAdminPassword = process.env.DEMO_ADMIN_PASSWORD?.trim();
+  const envClinicianPassword = process.env.DEMO_CLINICIAN_PASSWORD?.trim();
+  const envPatientPassword = process.env.DEMO_PATIENT_PASSWORD?.trim();
+  const adminPassword = envAdminPassword || "admin123";
+  const clinicianPassword = envClinicianPassword || "clinician123";
+  const demoPatientPassword = envPatientPassword || "patient123";
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 10);
+  const clinicianPasswordHash = await bcrypt.hash(clinicianPassword, 10);
+  const demoPatientPasswordHash = await bcrypt.hash(demoPatientPassword, 10);
   if (isPg) {
     const adminCheck = await clientOrMemory.query("SELECT id FROM users WHERE phone = '0911000000' OR role = 'admin' LIMIT 1");
     if (adminCheck.rows.length === 0) {
@@ -57,7 +63,13 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
         INSERT INTO users (phone, id_number, password_hash, name, role)
         VALUES ('0911000000', 'ADM-001', $1, 'System Administrator', 'admin')
       `, [adminPasswordHash]);
-      console.log("\u2705 [Postgres] Initial Admin account seeded: Phone 0911000000 / Password admin123");
+      console.log("\u2705 [Postgres] Initial Admin account seeded: Phone 0911000000");
+    } else if (envAdminPassword) {
+      await clientOrMemory.query(
+        "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0911000000'",
+        [adminPasswordHash]
+      );
+      console.log("\u{1F510} [Postgres] Demo Admin password synced from DEMO_ADMIN_PASSWORD");
     }
     const clinicianCheck = await clientOrMemory.query("SELECT id FROM users WHERE phone = '0922000000' LIMIT 1");
     let clinicianId;
@@ -68,9 +80,16 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
         RETURNING id
       `, [clinicianPasswordHash]);
       clinicianId = inserted.rows[0].id;
-      console.log("\u2705 [Postgres] Initial Clinician seeded: Phone 0922000000 / Password clinician123");
+      console.log("\u2705 [Postgres] Initial Clinician seeded: Phone 0922000000");
     } else {
       clinicianId = clinicianCheck.rows[0].id;
+      if (envClinicianPassword) {
+        await clientOrMemory.query(
+          "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0922000000'",
+          [clinicianPasswordHash]
+        );
+        console.log("\u{1F510} [Postgres] Demo Clinician password synced from DEMO_CLINICIAN_PASSWORD");
+      }
     }
     const patientCheck = await clientOrMemory.query("SELECT id FROM users WHERE phone = '0933000000' LIMIT 1");
     if (patientCheck.rows.length === 0) {
@@ -101,7 +120,13 @@ async function seedDefaultAccounts(clientOrMemory, isPg) {
         INSERT INTO reminders (patient_id, clinician_id, title, message, reminder_type)
         VALUES ($1, $2, '\u12E8\u1240\u1320\u122E \u121B\u1233\u1230\u1262\u12EB', '\u12E820\u129B\u12CD \u1233\u121D\u1295\u1275 \u12E8\u12A0\u120D\u1275\u122B\u1233\u12CD\u1295\u12F5 \u121D\u122D\u1218\u122B \u1240\u1320\u122E\u12CE \u1260\u1245\u122D\u1261 \u12F0\u122D\u1237\u120D\u1364 \u12A5\u1263\u12AD\u12CE \u1260\u1230\u12D3\u1271 \u12ED\u1308\u1299\u1362', 'appointment')
       `, [patientId, clinicianId]);
-      console.log("\u2705 [Postgres] Demo Patient seeded: Phone 0933000000 / Password patient123");
+      console.log("\u2705 [Postgres] Demo Patient seeded: Phone 0933000000");
+    } else if (envPatientPassword) {
+      await clientOrMemory.query(
+        "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0933000000'",
+        [demoPatientPasswordHash]
+      );
+      console.log("\u{1F510} [Postgres] Demo Patient password synced from DEMO_PATIENT_PASSWORD");
     }
   } else {
     if (memoryStore.users.length === 0) {
@@ -1028,7 +1053,7 @@ router3.post("/patients/register-new", async (req, res) => {
       res.status(400).json({ error: "\u12ED\u1205 \u1235\u120D\u12AD \u1241\u1325\u122D \u1240\u12F5\u121E\u12CD\u1291 \u1270\u1218\u12DD\u130D\u1267\u120D (Phone number is already registered)" });
       return;
     }
-    const rawPassword = password || "patient123";
+    const rawPassword = password || process.env.DEMO_PATIENT_PASSWORD?.trim() || "patient123";
     const password_hash = await bcrypt3.hash(rawPassword, 10);
     const newUser = await dataService.createUser({
       phone: cleanPhone,

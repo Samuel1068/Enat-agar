@@ -65,9 +65,17 @@ export const memoryStore: MemoryStore = {
 
 // Seed initial default accounts
 async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
-  const adminPasswordHash = await bcrypt.hash('admin123', 10);
-  const clinicianPasswordHash = await bcrypt.hash('clinician123', 10);
-  const demoPatientPasswordHash = await bcrypt.hash('patient123', 10);
+  const envAdminPassword = process.env.DEMO_ADMIN_PASSWORD?.trim();
+  const envClinicianPassword = process.env.DEMO_CLINICIAN_PASSWORD?.trim();
+  const envPatientPassword = process.env.DEMO_PATIENT_PASSWORD?.trim();
+
+  const adminPassword = envAdminPassword || 'admin123';
+  const clinicianPassword = envClinicianPassword || 'clinician123';
+  const demoPatientPassword = envPatientPassword || 'patient123';
+
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 10);
+  const clinicianPasswordHash = await bcrypt.hash(clinicianPassword, 10);
+  const demoPatientPasswordHash = await bcrypt.hash(demoPatientPassword, 10);
 
   if (isPg) {
     // 1. Admin
@@ -77,7 +85,13 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
         INSERT INTO users (phone, id_number, password_hash, name, role)
         VALUES ('0911000000', 'ADM-001', $1, 'System Administrator', 'admin')
       `, [adminPasswordHash]);
-      console.log('✅ [Postgres] Initial Admin account seeded: Phone 0911000000 / Password admin123');
+      console.log('✅ [Postgres] Initial Admin account seeded: Phone 0911000000');
+    } else if (envAdminPassword) {
+      await clientOrMemory.query(
+        "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0911000000'",
+        [adminPasswordHash]
+      );
+      console.log('🔐 [Postgres] Demo Admin password synced from DEMO_ADMIN_PASSWORD');
     }
 
     // 2. Demo Clinician
@@ -90,9 +104,16 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
         RETURNING id
       `, [clinicianPasswordHash]);
       clinicianId = inserted.rows[0].id;
-      console.log('✅ [Postgres] Initial Clinician seeded: Phone 0922000000 / Password clinician123');
+      console.log('✅ [Postgres] Initial Clinician seeded: Phone 0922000000');
     } else {
       clinicianId = clinicianCheck.rows[0].id;
+      if (envClinicianPassword) {
+        await clientOrMemory.query(
+          "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0922000000'",
+          [clinicianPasswordHash]
+        );
+        console.log('🔐 [Postgres] Demo Clinician password synced from DEMO_CLINICIAN_PASSWORD');
+      }
     }
 
     // 3. Demo Patient
@@ -135,7 +156,13 @@ async function seedDefaultAccounts(clientOrMemory: any, isPg: boolean) {
         VALUES ($1, $2, 'የቀጠሮ ማሳሰቢያ', 'የ20ኛው ሳምንት የአልትራሳውንድ ምርመራ ቀጠሮዎ በቅርቡ ደርሷል፤ እባክዎ በሰዓቱ ይገኙ።', 'appointment')
       `, [patientId, clinicianId]);
 
-      console.log('✅ [Postgres] Demo Patient seeded: Phone 0933000000 / Password patient123');
+      console.log('✅ [Postgres] Demo Patient seeded: Phone 0933000000');
+    } else if (envPatientPassword) {
+      await clientOrMemory.query(
+        "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE phone = '0933000000'",
+        [demoPatientPasswordHash]
+      );
+      console.log('🔐 [Postgres] Demo Patient password synced from DEMO_PATIENT_PASSWORD');
     }
   } else {
     // Seed in-memory store

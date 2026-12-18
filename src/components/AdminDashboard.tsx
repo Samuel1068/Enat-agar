@@ -42,7 +42,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ currentUser }) =
   const [showAddClinicianModal, setShowAddClinicianModal] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [newName, setNewName] = useState('');
-  const [newPassword, setNewPassword] = useState('clinician123');
+  const [newPassword, setNewPassword] = useState(import.meta.env.VITE_DEMO_CLINICIAN_PASSWORD || 'clinician123');
   const [newIdNumber, setNewIdNumber] = useState('');
   const [newSpecialty, setNewSpecialty] = useState('Midwife Specialist');
   const [newFacility, setNewFacility] = useState('Addis Ababa Health Center');

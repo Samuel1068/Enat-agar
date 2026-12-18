@@ -94,8 +94,8 @@ router.post('/patients/register-new', async (req: AuthRequest, res: Response): P
       return;
     }
 
-    // Use default patient password if not specified
-    const rawPassword = password || 'patient123';
+    // Use default patient password from env if not specified
+    const rawPassword = password || process.env.DEMO_PATIENT_PASSWORD?.trim() || 'patient123';
     const password_hash = await bcrypt.hash(rawPassword, 10);
 
     const newUser = await dataService.createUser({

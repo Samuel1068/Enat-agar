@@ -56,6 +56,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
     }
   };
 
+  const showDemoLogins = import.meta.env.VITE_SHOW_DEMO_LOGINS !== 'false';
+  const demoAdminPassword = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || 'admin123';
+  const demoClinicianPassword = import.meta.env.VITE_DEMO_CLINICIAN_PASSWORD || 'clinician123';
+  const demoPatientPassword = import.meta.env.VITE_DEMO_PATIENT_PASSWORD || 'patient123';
+
   const fillDemo = (demoPhone: string, demoPass: string) => {
     setMode('login');
     setPhone(demoPhone);
@@ -101,35 +106,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             </div>
 
             {/* Quick Demo Logins Pill Box */}
-            <div className="mt-4 pt-3 border-t border-white/20">
-              <div className="text-[11px] font-semibold tracking-wider uppercase text-white/90 mb-2 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                የሙከራ አካውንቶች (Quick Demo Logins):
+            {showDemoLogins && (
+              <div className="mt-4 pt-3 border-t border-white/20">
+                <div className="text-[11px] font-semibold tracking-wider uppercase text-white/90 mb-2 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  የሙከራ አካውንቶች (Quick Demo Logins):
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fillDemo('0911000000', demoAdminPassword)}
+                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
+                  >
+                    👑 Admin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fillDemo('0922000000', demoClinicianPassword)}
+                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
+                  >
+                    🩺 Clinician
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fillDemo('0933000000', demoPatientPassword)}
+                    className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
+                  >
+                    🤰 Patient
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => fillDemo('0911000000', 'admin123')}
-                  className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                >
-                  👑 Admin
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo('0922000000', 'clinician123')}
-                  className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                >
-                  🩺 Clinician
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo('0933000000', 'patient123')}
-                  className="bg-white/20 hover:bg-white/35 text-white text-[11px] font-medium py-1.5 px-2 rounded-xl text-center transition-all border border-white/20 shadow-xs"
-                >
-                  🤰 Patient
-                </button>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Form Content */}
